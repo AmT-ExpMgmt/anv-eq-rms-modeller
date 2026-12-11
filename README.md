@@ -1,60 +1,35 @@
 
-# ANV EQ Quote Desk (`anv-eq-rms-modeller`)
+# ANV EQ Quote Desk (`anv-eq-rms-modeller`) - v20.2
 
-Streamlit app that turns a quote's locations into RMS ACC / LOC files, imports them into an EDM, runs the earthquake
-analysis for one or more layers, and shows the results (with **marginal impact** against the monthly in-force portfolio)
-by layer. The Excel workbook (`DIC_EQ_RMS_Cleansing`) is the reference for field mapping, the layer workflow and the RMS calls.
+**App file: `anv_eq_quote_desk_v20_2.py`** (the manifest entrypoint points at it). The build number shows top right on every page.
 
-The build number (v20.0) is shown top right on every page and on the Settings page.
+## What is new in v20.2 - extra layers are now copied the way the CRA app does it, then run
 
-## Pages
+Extra layers (Quote step -> *Add another layer*) are made inside RMS, **copy first, then run**:
 
-| Page | What it is for |
-|---|---|
-| **Accounts** | Every quote that has been run, saved. Open one to see its results again. |
-| **New quote** | Choose **a new quote** or **an EDM already in RMS**. A quote is: 1 Quote -> 2 Geocode -> 3 RMS run -> 4 Results. |
-| **RMS EDMs** | The ANV EDMs in RMS (*Show all EDMs* for the rest). Pick one: view / pull results, run again, replace the locations, start a new quote in it, or empty it. |
-| **In-force portfolio** | Choose the monthly in-force analysis that marginal impact compares against. |
-| **Settings** | RMS host, the three API keys, analysis settings, connection test. |
+1. The first layer is imported, geocoded and hazarded as before.
+2. For each extra layer: **copy the first layer's ACCOUNT** (a real, independent copy - locations and policy come with it) ->
+   **create the layer's portfolio** (or reuse one an earlier attempt made) -> **attach the copied account** -> **set the layer's terms**
+   on the copied policy (Part of = limit, Excess of = attachment, blanket limit = share, premium, deductibles, dates) -> **read it back**
+   and compare -> geocode + hazard on the new portfolio (locations already done are skipped).
+3. Only then do the **analyses start**: the first layer's analysis is held until the copies are in place, so nothing is analysing a
+   portfolio while it is being copied. A layer that cannot be copied never blocks the others.
 
-## Layers
+Why not copy the portfolio (what v20.0 / v20.1 did, like the Excel)? RMS's portfolio copy links the new portfolio to the ORIGINAL accounts,
+so renaming "its" accounts renames the originals; the Excel has to detach them first. Copying accounts and attaching the copies can
+never touch an original account (the app also stops with a SAFETY message if a copy ever turns out to be an original).
 
-Enter the locations once. **Add another layer** adds a row (limit, attachment, premium, deductibles, share). Account keys follow the
-Excel: `<layer>_<account>` (25M_1234 -> 50M_1234). The first layer is imported, geocoded and hazarded as before; every other layer is
-**copied inside RMS** from it (Copy API -> rename -> copy the account -> attach -> set identity -> set the layer's policy terms), then
-analysed - exactly the Excel's `PC_ApplyLayerTerms` workflow, so locations are never re-imported or re-geocoded. Results are shown on
-one tab per layer, with a layer summary table and one PDF for all layers.
+* Account copy tries the platform Copy API (`POST /platform/copy/v1/jobs`, resourceType ACCOUNT) first and the Excel's Risk Modeler call
+  (`POST /riskmodeler/v2/accounts/{id}/copy`) if RMS refuses or the job fails. Attach and policy terms use the Excel's calls.
+* Every step is repeatable: *Retry layer* reuses the account and portfolio an earlier attempt made - nothing is made twice.
+* When RMS says no, the run page shows the call, HTTP status and RMS's own words (and what was sent).
+* **Abort** now cancels platform jobs with `{"status": "CANCELED"}` (the documented value; RMS only cancels jobs that are still queued).
+* The tracker shows three rows per layer: copy + terms / geocode + hazard / analysis. A "Start the first layer's analysis now" button
+  is there if a copy ever seems stuck.
 
-## Geocode + hazard
-
-Submitted as **one RMS job** (both layers in one request). If RMS refuses that, the app falls back to geocode then hazard.
-
-## Abort
-
-An **Abort** button is on the RMS run step while anything is running: it asks RMS to cancel the open jobs (import, geocode + hazard,
-analysis, copy) and marks the run aborted. Layers can be retried individually.
-
-## EDMs: existing, replace, empty
-
-* New quote -> step 3 detects an EDM of that name that already exists and offers **add alongside it** or **delete all its portfolios
-  first** (confirmation box; done only at the moment of import).
-* RMS EDMs -> **Replace the locations** (account is bound): the new locations are imported as a new account, checked location by
-  location, and only then are the old accounts you leave ticked deleted.
-* RMS EDMs -> **Empty this EDM** deletes every portfolio (`deleteType=PORTFOLIO_ALL_ACCOUNTS`, the Excel's *Delete Portfolios*).
-
-## Underwriter notes
-
-A notes box on the Quote step (also on Results) is saved with the quote and printed in the PDF (and the all-layers PDF) and in a
-`UW Notes` sheet of the Excel results workbook, and included in the email summary.
-
-## Minimum $/sq ft flag
-
-Building value / floor area is compared with the Valuation Matrix minimum for the state and ATC construction class (the Excel's
-Data!AS:AV). Locations below it are listed under the table as **Review the value** (with the evaluated value and the shortfall) and
-counted as a preflight warning. Nothing is changed for you.
+## Earlier changes (v20.1)
+Amounts with thousands separators (10,000,000) and the Replacement value check before geocoding (the Excel's Required Min $/sf).
 
 ## Deploying
-
-Single file: upload `streamlit_app.py` (the helper modules are embedded in it). `requirements.txt` is unchanged. Keys come from
-environment variables on Posit Connect (Vars tab): `LI_API_KEY`, `RISKDATA_API_KEY`, `GROUPING_API_KEY`; optional `INFORCE_ANALYSIS_ID`,
-`RMS_HOST`, `GROUPING_RESOURCE_GROUP_ID`, `STORE_DIR`, `ARCHIVE_DIR`.
+Upload `anv_eq_quote_desk_v20_2.py`, `manifest.json`, `requirements.txt` (unchanged), `README.md`; remove the old app file from the bundle.
+Keys come from environment variables on Posit Connect (Vars tab): `LI_API_KEY`, `RISKDATA_API_KEY`, `GROUPING_API_KEY`.
