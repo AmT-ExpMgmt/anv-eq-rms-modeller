@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.2 · 11 Dec 2026
+ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.3 · 14 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -13,7 +13,7 @@ ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one w
   In-force:    the monthly in-force portfolio that Marginal Impact compares every quote against
   Settings:    RMS host, the three API keys, analysis settings, connection test
 
-SINGLE-FILE BUILD: the helper modules (anv_ref, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
+SINGLE-FILE BUILD: the helper modules (anv_ref, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, anv_geo, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
 modules at start-up, so ONLY this one file needs uploading.
 
 Keys can live in Streamlit Secrets / environment variables (LI_API_KEY, RISKDATA_API_KEY, GROUPING_API_KEY,
@@ -47,8 +47,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v20.2-layercopy"
-BUILD_LABEL = "v20.2 · 11 Dec 2026"
+BUILD_ID = "v20.3-geocode"
+BUILD_LABEL = "v20.3 · 14 Dec 2026"
 
 _BUNDLED_MODULES = [
     ("anv_ref", """
@@ -1259,6 +1259,74 @@ kaBPabszZPagM2T2G5whRLwxJWK/u/cSxJsTaaQUIsa8I4rRP9yOOo+uS9CJapVOLZTYB9BRR0+4eHTe
 OI4Sf2YjVqTcDDxAVRIrdJ1Aolu882gSKdk2cnYSp0XX/qLGm0xFiCfmU7T7+73n8sJf5/0+iRUtuP/Bhfnyy7sAFodN+RyzqAwR
 SVRAN9XxRPV+d4Zi/Q8BHW9JyqXHDOCCDWyLMtC+EDo/wv1nXeoiKmj+3sldQBwS+DtASIXSwU0k3HyvirGGHZu/SclirIEd44kz
 fNzv/T/1aBlN
+"""),
+    ("anv_geo", """
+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
+p7Nde42D9RcCT+7/QoDuZWUZfSjwH5S+Kqo=
 """),
     ("rms_results_ui", """
 eNrdfdt227iS6Lu/Apu9MibTtCL5kjhKO3OcxElnxbls2+nevT1eXJQISWxTJENSvrTH83g+4PzMvM+nnC85VYULAZKSnezk5WR1
@@ -2690,6 +2758,8 @@ def geocode_quality(preview_rows):
     the LOC file blank); 'coarse' = geocoded only to postcode / city / county level or worse."""
     failed, coarse = [], []
     for i, r in enumerate(preview_rows or [], start=1):
+        if r.get("Include") is False:
+            continue                                   # left out on purpose: RMS geocodes it, nothing to warn about
         lat = r.get("Latitude")
         why = str(r.get("Resolution Type") or "")
         item = {"row": i, "street": str(r.get("STREETNAME") or ""), "why": why}
@@ -2935,6 +3005,7 @@ import io
 import uuid
 import anv_rms as _A
 import anv_locations as _L
+import anv_geo as _geo
 from anv_layers import (layer_defs as _layer_defs, check_layers as _check_layers, blank_extra_layer as _blank_extra_layer,
                         new_layer_run as _new_layer_run, advance_layer as _advance_layer, abort_layer as _abort_layer,
                         pipe_cancel_args as _pipe_cancel_args, STEP_LABEL as _LAYER_STEP_LABEL, MAX_LAYERS as _MAX_LAYERS)
@@ -3352,7 +3423,7 @@ WS_KEYS = ["acc_df", "loc_df", "preview_rows", "geo_failed", "geo_coarse", "rms_
            "launch_error", "allow_ungeocoded", "import_log", "run_stamp", "arch_hash", "save_info", "persist_token",
            "open_notice", "_persist_retry_at", "em_eml", "em_open", "em_result", "update_ctx", "update_rms_df",
            "files_sig", "import_notice", "layer_runs", "auto_pull_layers", "abort_msg", "run_busy", "target_edm",
-           "multi_pdf", "edm_probe", "_rg_id", "_cleanup_count", "val_check"]
+           "multi_pdf", "edm_probe", "_rg_id", "_cleanup_count", "val_check", "geo_sel", "geo_ev", "geo_mapver", "geo_msg", "geo_view"]
 
 
 def _qp_id(value: str = "") -> None:
@@ -3592,7 +3663,7 @@ def _open_account(acct_id: str) -> bool:
         rd = dict(dtype=str, keep_default_na=False)
         ss["acc_df"] = pd.read_csv(io.StringIO(files["acc_csv"]), **rd)
         ss["loc_df"] = pd.read_csv(io.StringIO(files["loc_csv"]), **rd)
-        ss["preview_rows"] = files.get("preview_rows", [])
+        ss["preview_rows"] = _geo.ensure_rows(files.get("preview_rows", []))
         failed, coarse = geocode_quality(ss["preview_rows"])
         ss["geo_failed"], ss["geo_coarse"] = failed, coarse
     run = rec.get("run") or {}
@@ -4701,6 +4772,9 @@ def _step_quote():
                     ss.pop(k, None)
                 if not (ss.get("update_ctx") or (ss.get("rms_import_job") or {}).get("recovered")):
                     ss.pop("rms_import_job", None)
+                for k in ("geo_sel", "geo_ev", "geo_mapver", "geo_msg", "geo_view"):
+                    ss.pop(k, None)
+                preview_rows = _geo.ensure_rows(preview_rows)
                 ss["acc_df"], ss["loc_df"], ss["preview_rows"] = acc_df, loc_df, preview_rows
                 ss["geo_failed"], ss["geo_coarse"] = geocode_quality(preview_rows)
                 ss["geo_ok"] = (ok_count, total_count)
@@ -4715,6 +4789,175 @@ def _step_quote():
 
 
 # ---- Step 2: geocode review ---------------------------------------------------
+GEO_VIEWS = ["All locations", "Zoom to selected", "Click to place"]
+
+
+def _geo_rows() -> list:
+    ss["preview_rows"] = _geo.ensure_rows(ss.get("preview_rows") or [])
+    return ss["preview_rows"]
+
+
+def _geo_apply(rows, say: str = "") -> None:
+    """After ANY change to the review rows: rewrite the LOC table, re-judge the quality, and keep the quote saved. The table, the
+    boxes and the map are re-seeded from the rows (geo_ev), so what is on screen is always what will go into the LOC file."""
+    try:
+        ss["loc_df"] = _geo.apply_to_loc(ss["loc_df"], rows)
+    except ValueError as exc:
+        ss["geo_msg"] = ("error", str(exc))
+        return
+    ss["preview_rows"] = rows
+    ss["geo_failed"], ss["geo_coarse"] = geocode_quality(rows)
+    ss["geo_ev"] = ss.get("geo_ev", 0) + 1
+    if say:
+        ss["geo_msg"] = ("info", say)
+    _save()
+
+
+def _geo_all(include: bool) -> None:
+    rows = _geo_rows()
+    n = _geo.set_include_all(rows, include)
+    _geo_apply(rows, (f"Coordinates will be sent for all {len(rows)} locations." if include else
+                      f"No coordinates will be sent - RMS will geocode all {len(rows)} locations.") if n else "")
+
+
+def _geo_include_one(i: int, key: str) -> None:
+    rows = _geo_rows()
+    _geo.set_include(rows, i, bool(ss.get(key)))
+    _geo_apply(rows)
+
+
+def _geo_coords_typed(i: int, key: str) -> None:
+    rows = _geo_rows()
+    pt, why = _geo.parse_coordinates(ss.get(key, ""))
+    if pt is None:
+        ss["geo_msg"] = ("error", why)
+        ss["geo_ev"] = ss.get("geo_ev", 0) + 1                    # put the old value back in the box
+        return
+    ok, msg = _geo.set_point(rows, i, pt[0], pt[1])
+    if not ok:
+        ss["geo_msg"] = ("error", msg)
+        ss["geo_ev"] = ss.get("geo_ev", 0) + 1
+        return
+    _geo_apply(rows)
+    if msg:
+        ss["geo_msg"] = ("warning", msg)
+
+
+def _geo_nudge(i: int, north: float, east: float) -> None:
+    rows = _geo_rows()
+    r = rows[i]
+    if not _geo.has_coords(r):
+        ss["geo_msg"] = ("error", "This location has no coordinates yet - paste some first.")
+        return
+    step = float(ss.get("geo_step", 10))
+    lat, lon = _geo.nudge(float(r["Latitude"]), float(r["Longitude"]), north * step, east * step)
+    ok, msg = _geo.set_point(rows, i, lat, lon)
+    if ok:
+        _geo_apply(rows)
+        if msg:
+            ss["geo_msg"] = ("warning", msg)
+    else:
+        ss["geo_msg"] = ("error", msg)
+
+
+def _geo_reset(i: int) -> None:
+    rows = _geo_rows()
+    _geo.reset_point(rows, i)
+    _geo_apply(rows, "Put back where the address was geocoded.")
+
+
+def _geo_clicked() -> None:
+    """A click on the map arrives as the chart's selection. In 'place' mode a click on a square moves the selected location there;
+    otherwise a click on a point selects that location. Run BEFORE the widgets are drawn, so the selection box can follow it."""
+    ver = ss.get("geo_mapver", 0)
+    ev = ss.get(f"geo_map_{ver}")
+    if not ev:
+        return
+    try:
+        sel = getattr(ev, "selection", None) or (ev.get("selection") if hasattr(ev, "get") else None)
+        objs = getattr(sel, "objects", None) or (sel.get("objects") if hasattr(sel, "get") else None) or {}
+    except Exception:                                              # noqa: BLE001
+        return
+    rows = _geo_rows()
+    cell = (objs.get("grid") or [None])[0] if hasattr(objs, "get") else None
+    pt = (objs.get("pts") or [None])[0] if hasattr(objs, "get") else None
+    i = int(ss.get("geo_sel", 0))
+    if cell and 0 <= i < len(rows):
+        ok, msg = _geo.set_point(rows, i, cell.get("lat"), cell.get("lon"))
+        ss["geo_mapver"] = ver + 1                                  # a fresh chart: its old click must not fire again
+        if ok:
+            _geo_apply(rows)
+            if msg:
+                ss["geo_msg"] = ("warning", msg)
+        else:
+            ss["geo_msg"] = ("error", msg)
+    elif pt and pt.get("idx") is not None:
+        ss["geo_sel"] = int(pt["idx"])
+        ss["geo_mapver"] = ver + 1
+
+
+def _geo_deck(rows, sel: int, view: str, step_m: float):
+    """The map: every location, the selected one ringed, hand-placed points joined to where the geocoder put them, and - in place
+    mode - a grid of squares around the selected location to click."""
+    pts, orig, moves, ring = [], [], [], []
+    for i, r in enumerate(rows):
+        if not _geo.has_coords(r):
+            continue
+        lat, lon = float(r["Latitude"]), float(r["Longitude"])
+        sent = bool(r.get("Include", True))
+        if not sent:
+            col = [140, 140, 140, 190]
+        elif r.get("Moved"):
+            col = [37, 99, 235, 235]
+        else:
+            col = resolution_marker_color(r.get("Resolution Code"), True)
+        label = f"{i + 1} · {r.get('STREETNAME', '')}, {r.get('CITY', '')}  -  {_geo.status_of(r)}"
+        pts.append({"idx": i, "lon": lon, "lat": lat, "fill_color": col, "label": label})
+        if r.get("Moved") and _geo._f(r.get("Orig Latitude")) is not None:
+            moves.append({"o_lon": float(r["Orig Longitude"]), "o_lat": float(r["Orig Latitude"]), "lon": lon, "lat": lat,
+                          "label": f"Moved from where the address geocoded ({i + 1})"})
+            orig.append({"lon": float(r["Orig Longitude"]), "lat": float(r["Orig Latitude"]), "label": f"Where the address geocoded ({i + 1})"})
+        if i == sel:
+            ring.append({"lon": lon, "lat": lat, "label": label})
+    place = view == GEO_VIEWS[2]
+    layers = []
+    if moves:
+        layers.append(pdk.Layer("LineLayer", data=moves, id="moves", get_source_position="[o_lon, o_lat]",
+                                get_target_position="[lon, lat]", get_color=[37, 99, 235, 200], get_width=2, width_min_pixels=2))
+        layers.append(pdk.Layer("ScatterplotLayer", data=orig, id="orig", get_position="[lon, lat]", filled=False, stroked=True,
+                                get_line_color=[120, 120, 120, 220], line_width_min_pixels=2, get_radius=4, radius_min_pixels=6))
+    layers.append(pdk.Layer("ScatterplotLayer", data=pts, id="pts", get_position="[lon, lat]", get_fill_color="fill_color",
+                            get_radius=250 if not place else 2, radius_min_pixels=6 if not place else 5, radius_max_pixels=18,
+                            pickable=not place, stroked=True, get_line_color=[255, 255, 255], line_width_min_pixels=1))
+    if ring:
+        layers.append(pdk.Layer("ScatterplotLayer", data=ring, id="ring", get_position="[lon, lat]", filled=False, stroked=True,
+                                get_line_color=[234, 88, 12, 255], line_width_min_pixels=3, get_radius=10, radius_min_pixels=14,
+                                radius_max_pixels=26))
+    if place and ring:
+        cells = _geo.grid_cells(ring[0]["lat"], ring[0]["lon"], step_m, 41)
+        for k, c in enumerate(cells):
+            iy, ix = divmod(k, 41)
+            c["label"] = f"Click to place the pin here ({c['lat']:.6f}, {c['lon']:.6f})"
+            c["fill"] = [37, 99, 235, 46 if (ix + iy) % 2 else 14]            # a checkerboard shows the squares
+        # one non-composite layer, and no extra line layer: both a composite layer and a second layer of lines made clicks unreliable
+        layers.append(pdk.Layer("SolidPolygonLayer", data=cells, id="grid", get_polygon="polygon", get_fill_color="fill", filled=True,
+                                extruded=False, pickable=True, auto_highlight=True, highlight_color=[37, 99, 235, 150]))
+    if place and ring:
+        lat0, lon0, zoom = ring[0]["lat"], ring[0]["lon"], _geo.zoom_for_span(ring[0]["lat"], 41 * step_m, 500)
+    elif view == GEO_VIEWS[1] and ring:
+        lat0, lon0, zoom = ring[0]["lat"], ring[0]["lon"], _geo.zoom_for_span(ring[0]["lat"], 900, 640)
+    elif pts:
+        lats, lons = [p["lat"] for p in pts], [p["lon"] for p in pts]
+        lat0, lon0 = (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2
+        span = max(_geo.haversine_m(min(lats), lon0, max(lats), lon0), _geo.haversine_m(lat0, min(lons), lat0, max(lons)), 400.0)
+        zoom = min(16.0, _geo.zoom_for_span(lat0, span * 1.4, 640))
+    else:
+        return None
+    return pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(latitude=lat0, longitude=lon0, zoom=zoom, pitch=0),
+                    map_provider="carto", map_style="light",
+                    tooltip={"html": "{label}", "style": {"backgroundColor": "#14304D", "color": "white"}})
+
+
 def _step_geocode():
     if "acc_df" not in ss:
         st.info("Complete the quote and press **Geocode and build files** first.")
@@ -4724,69 +4967,156 @@ def _step_geocode():
     acc_df, loc_df = ss["acc_df"], ss["loc_df"]
     _update_banner()
     _stale_files_warning()
-    preview_rows = ss.get("preview_rows", [])
+    rows = _geo_rows()
+    n = len(rows)
+    if n:
+        if not isinstance(ss.get("geo_sel"), int) or not (0 <= ss["geo_sel"] < n):
+            ss["geo_sel"] = next((i for i, r in enumerate(rows) if not _geo.has_coords(r)), 0)
+        _geo_clicked()                                                 # a click on the map from last run
     failed, coarse = ss.get("geo_failed") or [], ss.get("geo_coarse") or []
-    total = len(preview_rows)
-    ok = sum(1 for r in preview_rows if r.get("Latitude") not in (None, ""))
+    cnt = _geo.counts(rows)
     tiv = _draft_tiv(ss["draft"])
     if _kpis:
         st.markdown(_kpis([
-            ("Locations", f"{total:,}", "with a street address", NAVY),
-            ("Geocoded", f"{ok:,} / {total:,}", "coordinates found", "#2E7D5B" if ok == total else "#B23A48"),
-            ("Coarse match", f"{len(coarse):,}", "postcode level or worse", GOLD if coarse else "#2E7D5B"),
+            ("Locations", f"{cnt['total']:,}", "with a street address", NAVY),
+            ("Coordinates sent", f"{cnt['sent']:,} / {cnt['total']:,}", "go into the LOC file", "#2E7D5B" if cnt["sent"] == cnt["total"] else GOLD),
+            ("RMS will geocode", f"{cnt['rms_geocodes']:,}", "sent without coordinates", GOLD if cnt["rms_geocodes"] else "#2E7D5B"),
+            ("Placed by hand", f"{cnt['moved']:,}", "pin moved on the map", TEAL if cnt["moved"] else "#8A94A6"),
             ("Total TIV", _kfmt(tiv, True), "building + contents + BI", "#8A94A6")]), unsafe_allow_html=True)
-    if failed:
-        st.error(f"{len(failed)} location(s) did not geocode and have no coordinates in the LOC file: "
-                 + "; ".join(f"row {g['row']} ({g['street'][:30]})" for g in failed[:8]) + (" ..." if len(failed) > 8 else "")
-                 + ". Fix the address and rebuild, or let RMS geocode them in the next step.")
+    if cnt["no_match"]:
+        nomatch = [(k + 1, str(r.get("STREETNAME", ""))) for k, r in enumerate(rows) if not _geo.has_coords(r)]
+        st.warning(f"{cnt['no_match']} location(s) did not geocode, so no coordinates are sent and RMS will geocode them: "
+                   + "; ".join(f"row {k} ({street[:30]})" for k, street in nomatch[:8]) + (" ..." if len(nomatch) > 8 else "")
+                   + ". You can also fix the address (step 1) or place the pin by hand below.")
     if coarse:
         st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
                    + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
-                   + (" ..." if len(coarse) > 6 else "") + ". Results for these are less precise.")
+                   + (" ..." if len(coarse) > 6 else "") + ". Place the pin by hand, or let RMS geocode them.")
 
-    preview_df = pd.DataFrame(preview_rows)
-    if not preview_df.empty:
-        map_df = preview_df.copy()
-        map_df["Latitude"] = pd.to_numeric(map_df["Latitude"], errors="coerce")
-        map_df["Longitude"] = pd.to_numeric(map_df["Longitude"], errors="coerce")
-        map_df = map_df.dropna(subset=["Latitude", "Longitude"])
-        _sec("Map")
-        if not map_df.empty:
-            map_df["Geocoded OK"] = ~map_df["Resolution Type"].astype(str).str.startswith("ERROR")
-            map_df["fill_color"] = map_df.apply(lambda r: resolution_marker_color(r["Resolution Code"], r["Geocoded OK"]), axis=1)
-            map_df["label"] = (map_df["STREETNAME"].astype(str) + ", " + map_df["CITY"].astype(str)
-                               + " (" + map_df["State (resolved)"].astype(str) + ")")
-            layer = pdk.Layer("ScatterplotLayer", data=map_df, get_position="[Longitude, Latitude]",
-                              get_fill_color="fill_color", get_radius=250, radius_min_pixels=6, radius_max_pixels=18,
-                              pickable=True, stroked=True, get_line_color=[255, 255, 255], line_width_min_pixels=1)
-            view = pdk.ViewState(latitude=map_df["Latitude"].mean(), longitude=map_df["Longitude"].mean(),
-                                 zoom=10 if len(map_df) > 1 else 13, pitch=0)
-            deck = pdk.Deck(layers=[layer], initial_view_state=view, map_provider="carto", map_style="light",
-                            tooltip={"html": "<b>{label}</b><br/>CRESTA: {CRESTA}<br/>{Resolution Type}",
-                                     "style": {"backgroundColor": "#14304D", "color": "white"}})
-            st.pydeck_chart(deck)
-            st.markdown('<div class="legend">Marker colour = geocode precision'
-                        '<span style="background:#228B22"></span>street level or better'
-                        '<span style="background:#FFC107"></span>postcode / city'
-                        '<span style="background:#DC3545"></span>county or coarser / failed'
-                        '<span style="background:#800080"></span>ambiguous</div>', unsafe_allow_html=True)
-        else:
-            st.info("No location has valid coordinates to plot.")
-        with st.expander("Geocode results"):
-            st.dataframe(preview_df, width="stretch", hide_index=True)
+    _sec("Coordinates")
+    b1, b2, b3 = st.columns([2.2, 2.6, 4])
+    b1.button("Send coordinates for all", key="geo_inc_all", width="stretch", on_click=_geo_all, args=(True,),
+              type="primary" if cnt["excluded"] else "secondary",
+              help="Put the geocoded latitude / longitude of every location into the LOC file.")
+    b2.button("Let RMS geocode all (send none)", key="geo_exc_all", width="stretch", on_click=_geo_all, args=(False,),
+              help="Leave latitude, longitude and the match code blank for every location, so RMS geocodes them itself during "
+                   "the geocode + hazard step.")
+    b3.caption("Sending coordinates keeps the address match found here. Leaving them out lets RMS geocode the location itself. "
+               "Choose per location in the table, or on the map.")
+    _gm = ss.pop("geo_msg", None)
+    if _gm:
+        {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])
+
+    if n:
+        ss.setdefault("geo_step", 10)
+        ss.setdefault("geo_cell", 10)
+        if ss.get("geo_view") not in GEO_VIEWS:
+            ss["geo_view"] = GEO_VIEWS[0]
+        view = ss["geo_view"]
+        place = view == GEO_VIEWS[2]
+        step_m = float(ss.get("geo_cell", 10))
+        left, right = st.columns([2.1, 1])
+        with right:
+            st.markdown("**Move a point**")
+            st.selectbox("Location", range(n), key="geo_sel", label_visibility="collapsed",
+                         format_func=lambda i: f"{i + 1} · {str(rows[i].get('STREETNAME', ''))[:26]}, {str(rows[i].get('CITY', ''))[:14]}")
+            i = int(ss["geo_sel"])
+            r = rows[i]
+            ev = ss.get("geo_ev", 0)
+            st.caption(f"{_geo.status_of(r)}  ·  {r.get('Resolution Type') or 'no precision'}")
+            ck = f"geo_txt_{i}_{ev}"
+            if ck not in ss:
+                ss[ck] = _geo.fmt_coords(r.get("Latitude"), r.get("Longitude"))
+            st.text_input("Latitude, longitude", key=ck, on_change=_geo_coords_typed, args=(i, ck),
+                          placeholder="37.789700, -122.399600",
+                          help="Type or paste a latitude and longitude - for example the numbers you get by right-clicking a point on "
+                               "Google Maps or Bing Maps, a Google Maps link, or degrees / minutes / seconds. Press Enter to apply.")
+            if place:
+                st.selectbox("Square size", [2, 5, 10, 25, 50, 100], key="geo_cell", format_func=lambda m: f"{m} m",
+                             help="Each click places the pin at the centre of a square this size. Use a small square for a precise "
+                                  "spot, a large one to cover more ground.")
+                st.caption(f"The grid covers {41 * int(step_m):,} m either way. Hover to see where a click will land.")
+            st.selectbox("Nudge by", [1, 2, 5, 10, 25, 50, 100, 250], key="geo_step", format_func=lambda m: f"{m} m")
+            n1, n2, n3, n4 = st.columns(4)
+            n1.button("↑ N", key="geo_n", width="stretch", on_click=_geo_nudge, args=(i, 1, 0))
+            n2.button("↓ S", key="geo_s", width="stretch", on_click=_geo_nudge, args=(i, -1, 0))
+            n3.button("← W", key="geo_w", width="stretch", on_click=_geo_nudge, args=(i, 0, -1))
+            n4.button("→ E", key="geo_e", width="stretch", on_click=_geo_nudge, args=(i, 0, 1))
+            ik = f"geo_inc_{i}_{ev}"
+            st.toggle("Send these coordinates to RMS", value=bool(r.get("Include", True)) and _geo.has_coords(r), key=ik,
+                      disabled=not _geo.has_coords(r), on_change=_geo_include_one, args=(i, ik),
+                      help="Off: the coordinates are left out of the LOC file and RMS geocodes this location itself.")
+            c1, c2 = st.columns(2)
+            c1.button("Put it back", key="geo_reset", width="stretch", on_click=_geo_reset, args=(i,),
+                      disabled=not r.get("Moved"), help="Return to where the address was geocoded.")
+            if _geo.has_coords(r):
+                c2.link_button("Google Maps", _geo.google_maps_url(float(r["Latitude"]), float(r["Longitude"])), width="stretch",
+                               help="Opens a satellite view of this spot in a new tab. Right-click the building, click the coordinates "
+                                    "that appear to copy them, and paste them into the box above.")
+        with left:
+            st.radio("Map view", GEO_VIEWS, key="geo_view", horizontal=True, label_visibility="collapsed",
+                     help="All locations: click a dot to select it.  Zoom to selected: a close view of the selected location.  "
+                          "Click to place: a grid of squares appears around the selected location - click the square the building "
+                          "is in and the pin moves there.")
+            deck = _geo_deck(rows, i, view, step_m)
+            if deck is None:
+                st.info("No location has coordinates to plot. Paste coordinates for a location in the box on the right, or let RMS geocode them.")
+            else:
+                mk = f"geo_map_{ss.get('geo_mapver', 0)}"
+                try:
+                    st.pydeck_chart(deck, on_select="rerun", selection_mode="single-object", key=mk, height=520)
+                except TypeError:                                          # an older Streamlit: no click events
+                    st.pydeck_chart(deck)
+                    st.caption("This version of Streamlit cannot read clicks on the map - use the box on the right.")
+                st.markdown('<div class="legend">Dot colour = geocode precision'
+                            '<span style="background:#228B22"></span>street level or better'
+                            '<span style="background:#FFC107"></span>postcode / city'
+                            '<span style="background:#DC3545"></span>county or coarser'
+                            '<span style="background:#2563EB"></span>placed by hand'
+                            '<span style="background:#8C8C8C"></span>not sent (RMS geocodes)'
+                            '<span style="background:#EA580C"></span>selected</div>', unsafe_allow_html=True)
+                st.caption("Click a dot to select that location." if not place else
+                           "Click a square to place the pin of the selected location there.")
+
+        with st.expander("Locations table  -  tick which locations send coordinates, or edit them", expanded=n <= 12):
+            ev = ss.get("geo_ev", 0)
+            tdf = pd.DataFrame([{"Send": bool(r.get("Include", True)) and _geo.has_coords(r), "#": k + 1,
+                                 "Street": r.get("STREETNAME", ""), "City": r.get("CITY", ""), "State": r.get("State (resolved)", ""),
+                                 "Precision": r.get("Resolution Type") or "", "Latitude": r.get("Latitude"),
+                                 "Longitude": r.get("Longitude"), "Status": _geo.status_of(r)} for k, r in enumerate(rows)])
+            ed = st.data_editor(tdf, hide_index=True, width="stretch", key=f"geo_tbl_{ev}", num_rows="fixed",
+                                height=int(min(38 + 35 * n, 420)),
+                                disabled=["#", "Street", "City", "State", "Precision", "Status"],
+                                column_config={"Send": st.column_config.CheckboxColumn(help="Tick to send this location's coordinates to RMS. "
+                                                                                           "Untick to let RMS geocode it."),
+                                               "Latitude": st.column_config.NumberColumn(format="%.6f"),
+                                               "Longitude": st.column_config.NumberColumn(format="%.6f")})
+            tbl = [{"Include": bool(a), "Latitude": b, "Longitude": c_} for a, b, c_ in zip(ed["Send"], ed["Latitude"], ed["Longitude"])]
+            before = [(bool(r.get("Include", True)) and _geo.has_coords(r), _geo._f(r.get("Latitude")), _geo._f(r.get("Longitude")))
+                      for r in rows]
+            after = [(t["Include"], _geo._f(t["Latitude"]), _geo._f(t["Longitude"])) for t in tbl]
+            if before != after:
+                probs = _geo.apply_table(rows, tbl)
+                _geo_apply(rows)
+                if probs:
+                    ss["geo_msg"] = ("warning", " ".join(probs[:4]))
+                st.rerun()
+            st.caption("Latitude and longitude can be edited here too. A point placed by hand is always sent.")
+        if cnt["moved"] or (cnt["excluded"] and cnt["sent"]):
+            st.caption("When RMS runs the geocode step it is told to skip locations that already have coordinates, so the points above "
+                       "are kept and only the ones sent without coordinates are geocoded by RMS.")
 
     with st.expander("RMS import files (ACC / LOC)"):
         t1, t2 = st.tabs(["ACC", "LOC"])
         t1.dataframe(acc_df, width="stretch", hide_index=True)
-        t2.dataframe(loc_df, width="stretch", hide_index=True)
+        t2.dataframe(ss["loc_df"], width="stretch", hide_index=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         base = ss["draft"]["account"]["Account Key"] or "export"
         d1, d2 = st.columns(2)
         d1.download_button("Download ACC (.csv)", data=acc_df.to_csv(index=False).encode("utf-8"),
                            file_name=f"{base}_ACC_{stamp}.csv", mime="text/csv", width="stretch", key="dl_acc")
-        d2.download_button("Download LOC (.csv)", data=loc_df.to_csv(index=False).encode("utf-8"),
+        d2.download_button("Download LOC (.csv)", data=ss["loc_df"].to_csv(index=False).encode("utf-8"),
                            file_name=f"{base}_LOC_{stamp}.csv", mime="text/csv", width="stretch", key="dl_loc")
-
     _update_compare_panel()
     st.markdown("")
     n1, n2, _ = st.columns([1.2, 1.6, 5])
@@ -5019,6 +5349,11 @@ def _stale_files_warning() -> None:
                    "Go back to step 1 and press **Geocode and build files** again.")
 
 
+def _geo_skip() -> bool:
+    """The geocode job's 'skip locations that already have coordinates' flag - see anv_geo.skip_prev_geocoded."""
+    return _geo.skip_prev_geocoded(ss.get("preview_rows") or [], bool(skip_prev_geocoded), len(ss.get("geo_failed") or []))
+
+
 def _rms_creds():
     return _Creds(host=host, riskdata_key=rms_import_api_key, riskmodeler_key=rms_import_api_key, verify=verify_ssl)
 
@@ -5172,8 +5507,7 @@ def _pipeline_rows(job, pstate) -> list:
 # ---- starting the analysis -----------------------------------------------------------------------------------------------
 def _launch_pipeline(job) -> None:
     """Geocode + hazard in ONE RMS job (falling back to two) and, for the extra layers, the copy workflow."""
-    failed = ss.get("geo_failed") or []
-    effective_skip = skip_prev_geocoded and not failed
+    effective_skip = _geo_skip()
     api = RmsAnalysisApi(rms_import_host, rms_import_api_key, verify=rms_import_verify_ssl)
     jid, raw, combined = api.submit_geohaz_job(job["edm_name"], job["portfolio_id"], hazard_layer_name, geohaz_engine_type,
                                                geohaz_engine_version, effective_skip)
@@ -5221,8 +5555,7 @@ def _advance_layers(job) -> None:
         if "_rg_id" not in ss:
             ss["_rg_id"] = api.get_resource_group_id()
         http, creds = _Http(verify_ssl), _rms_creds()
-        failed_geo = ss.get("geo_failed") or []
-        eff_skip = skip_prev_geocoded and not failed_geo
+        eff_skip = _geo_skip()
 
         def start_pipe(pid):
             jid, raw, combined = api.submit_geohaz_job(job["edm_name"], pid, hazard_layer_name, geohaz_engine_type,
@@ -5472,6 +5805,10 @@ def _step_run():
         wipe_pending = (not probe.get("error")) and probe.get("exists") and bool(probe.get("portfolios")) and \
             str(ss.get(f"edm_mode_{ss['nonce']}", "")).startswith("Delete") and not ss.get(f"edm_wipe_ok_{ss['nonce']}")
         failed = ss.get("geo_failed") or []
+        _gc = _geo.counts(ss.get("preview_rows") or [])
+        if _gc["excluded"]:
+            st.info(f"{_gc['excluded']} location(s) are being sent without coordinates - RMS geocodes them itself during the "
+                    "geocode + hazard step. (Change this on step 2.)")
         allow = True
         if failed:
             st.warning(f"{len(failed)} location(s) have no coordinates. RMS can geocode them during the analysis.")
