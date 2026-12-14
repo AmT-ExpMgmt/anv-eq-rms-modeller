@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.6 · 14 Dec 2026
+ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.8 · 14 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -47,8 +47,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v20.7-design"
-BUILD_LABEL = "v20.7 · 14 Dec 2026"
+BUILD_ID = "v20.8-eqsl-design"
+BUILD_LABEL = "v20.8 · 14 Dec 2026"
 
 _BUNDLED_MODULES = [
     ('anv_ref', '\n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\n'),
@@ -1525,7 +1525,7 @@ st.set_page_config(page_title="ANV | EQ Quote Desk", page_icon=_page_icon(), lay
 
 APP_CSS = """
 .stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp li, .stApp td, .stApp th,
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp div[data-baseweb] { font-family: "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif; }
+.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp div[data-baseweb] { font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
 #MainMenu, footer, [data-testid="stDecoration"], [data-testid="stToolbar"], [data-testid="stStatusWidget"]
     { display:none !important; }
 header[data-testid="stHeader"] { background: transparent; height: 2.2rem; }
@@ -1932,6 +1932,7 @@ def _blank_draft() -> dict:
                     "Expiry Date": (date.today() + timedelta(days=365)).isoformat(),
                     "Share %": 100.0, "Premium": 0, "Policy Limit": 0, "Attachment": 0, "Min Ded": 0, "Max Ded": 0},
         "extra_layers": [],
+        "eqsl_mode": "By location",
         "uw_notes": "",
         "locations": [LOCATION_INPUT_DEFAULTS.copy()],
     }
@@ -3159,7 +3160,21 @@ def _step_quote():
     text_cfg = {f: st.column_config.TextColumn(_labels.get(f, f)) for f in TEXT_FIELDS}
     core = ["STREETNAME", "CITY", "COUNTY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
             "Occupancy", "Number of Stories", "Year Built (YYYY)", "Floor Area (SQ FT)", "Number of Buildings",
-            "Site Limit", "Site Deductible", "Buildings Deductible", "Contents Deductible", "BI deductible"]
+            "Site Limit", "Site Deductible", "Buildings Deductible", "Contents Deductible", "BI deductible", "EQSL Y/N", "EQSL  Susceptibility"]
+    st.markdown("#### Earthquake sprinkler leakage")
+    st.caption("EQSL is a coverage selection, not a change to earthquake shaking. Set it for the quote, then review each location.")
+    eqsl_modes = ["Exclude all", "Include all", "By location"]
+    saved_mode = draft.get("eqsl_mode", "By location")
+    eqsl_mode = st.segmented_control("EQSL coverage", eqsl_modes,
+                                    default=saved_mode if saved_mode in eqsl_modes else "By location",
+                                    key=f"eqsl_mode_{n}") or saved_mode
+    draft["eqsl_mode"] = eqsl_mode
+    if eqsl_mode == "Exclude all":
+        st.caption("All exported locations will have EQSLINS = 0. Individual selections are retained in the draft.")
+    elif eqsl_mode == "Include all":
+        st.caption("All exported locations will have EQSLINS = 1. Individual selections are retained in the draft.")
+    else:
+        st.caption("Set EQSL Y/N for each location below. Blank selections are flagged before export.")
     everything = [c for c in LOCATION_INPUT_DEFAULTS if c not in _L.VALUE_COLS]
     t1, t2, t3 = st.columns([1.6, 1.6, 4])
     show_all = t1.toggle("Show every column", value=False, key=f"loc_all_{n}",
@@ -3199,6 +3214,12 @@ def _step_quote():
     )
     edited = _L.value_check(edited)                       # the workbook's Required Min $/sf flag, worked out live
     draft["locations"] = edited.to_dict("records")
+    if eqsl_mode == "By location":
+        _covered = edited["EQSL Y/N"].astype(str).str.strip().str.upper()
+        _street = edited["STREETNAME"].astype(str).str.strip().ne("")
+        _missing = int((_street & ~_covered.isin(["Y", "N"])).sum())
+        if _missing:
+            st.warning(f"EQSL is not selected for {_missing} location(s). Set Y or N before building RMS files.")
     sm = _L.frame_summary(edited)
     st.caption(f"{sm['rows']:,} locations with a street address - total value {_cmp(sm['tiv'])}"
                + (f" - {sm['no_zip']} without a ZIP" if sm["no_zip"] else "")
@@ -3252,10 +3273,20 @@ def _step_quote():
         elif not account_key.strip():
             st.warning("Enter an account key.")
         else:
+            _mode = draft.get("eqsl_mode", "By location")
+            _build_locations = edited.copy(deep=True)
+            if _mode == "By location":
+                _active = _build_locations["STREETNAME"].astype(str).str.strip().ne("")
+                _flags = _build_locations["EQSL Y/N"].astype(str).str.strip().str.upper()
+                if (_active & ~_flags.isin(["Y", "N"])).any():
+                    st.error("Select EQSL Y or N for every location before building files.")
+                    st.stop()
+            else:
+                _build_locations["EQSL Y/N"] = "Y" if _mode == "Include all" else "N"
             api = GeocodeApi(host.strip(), api_key, verify=verify_ssl)
             with st.spinner("Geocoding locations and building the RMS files..."):
                 acc_df, loc_df, preview_rows, ok_count, total_count = geocode_and_build(
-                    api, _rms_account(draft["account"]), edited)
+                    api, _rms_account(draft["account"]), _build_locations)
             if total_count == 0:
                 st.warning("No location has a street name - add at least one above.")
             else:
