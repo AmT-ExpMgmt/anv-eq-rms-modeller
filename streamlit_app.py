@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.3 · 14 Dec 2026
+ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v20.4 · 14 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -13,7 +13,7 @@ ANV EQ Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one w
   In-force:    the monthly in-force portfolio that Marginal Impact compares every quote against
   Settings:    RMS host, the three API keys, analysis settings, connection test
 
-SINGLE-FILE BUILD: the helper modules (anv_ref, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, anv_geo, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
+SINGLE-FILE BUILD: the helper modules (anv_ref, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, anv_geo, anv_geomap, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
 modules at start-up, so ONLY this one file needs uploading.
 
 Keys can live in Streamlit Secrets / environment variables (LI_API_KEY, RISKDATA_API_KEY, GROUPING_API_KEY,
@@ -47,8 +47,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v20.3-geocode"
-BUILD_LABEL = "v20.3 · 14 Dec 2026"
+BUILD_ID = "v20.4-dragmap"
+BUILD_LABEL = "v20.4 · 14 Dec 2026"
 
 _BUNDLED_MODULES = [
     ("anv_ref", """
@@ -1261,72 +1261,187 @@ SVRAN9XxRPV+d4Zi/Q8BHW9JyqXHDOCCDWyLMtC+EDo/wv1nXeoiKmj+3sldQBwS+DtASIXSwU0k3Hyv
 fNzv/T/1aBlN
 """),
     ("anv_geo", """
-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
-p7Nde42D9RcCT+7/QoDuZWUZfSjwH5S+Kqo=
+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
+"""),
+    ("anv_geomap", """
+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
+rg+w4w==
 """),
     ("rms_results_ui", """
 eNrdfdt227iS6Lu/Apu9MibTtCL5kjhKO3OcxElnxbls2+nevT1eXJQISWxTJENSvrTH83g+4PzMvM+nnC85VYULAZKSnezk5WR1
@@ -3006,6 +3121,7 @@ import uuid
 import anv_rms as _A
 import anv_locations as _L
 import anv_geo as _geo
+import anv_geomap as _geomap
 from anv_layers import (layer_defs as _layer_defs, check_layers as _check_layers, blank_extra_layer as _blank_extra_layer,
                         new_layer_run as _new_layer_run, advance_layer as _advance_layer, abort_layer as _abort_layer,
                         pipe_cancel_args as _pipe_cancel_args, STEP_LABEL as _LAYER_STEP_LABEL, MAX_LAYERS as _MAX_LAYERS)
@@ -3423,7 +3539,9 @@ WS_KEYS = ["acc_df", "loc_df", "preview_rows", "geo_failed", "geo_coarse", "rms_
            "launch_error", "allow_ungeocoded", "import_log", "run_stamp", "arch_hash", "save_info", "persist_token",
            "open_notice", "_persist_retry_at", "em_eml", "em_open", "em_result", "update_ctx", "update_rms_df",
            "files_sig", "import_notice", "layer_runs", "auto_pull_layers", "abort_msg", "run_busy", "target_edm",
-           "multi_pdf", "edm_probe", "_rg_id", "_cleanup_count", "val_check", "geo_sel", "geo_ev", "geo_mapver", "geo_msg", "geo_view"]
+           "multi_pdf", "edm_probe", "_rg_id", "_cleanup_count", "val_check"] + [
+    "geo_sel", "geo_ev", "geo_msg", "geo_undo", "geo_sid", "geo_done", "geo_focus", "geo_focus_req", "geo_from_map"]
+GEO_STATE_KEYS = ["geo_sel", "geo_ev", "geo_msg", "geo_undo", "geo_sid", "geo_done", "geo_focus", "geo_focus_req", "geo_from_map"]
 
 
 def _qp_id(value: str = "") -> None:
@@ -3946,7 +4064,9 @@ def _settings_view() -> None:
                 'STORE_DIR = "/path/that/persists"\n'
                 'ARCHIVE_DIR = "/mnt/from-posit/content/anv-eq-rms-modeller"   # default, only set to override\n'
                 '# optional: sign-in button for email (if the Connect Microsoft integration is not attached)\n'
-                'MS_TENANT_ID = "..."\nMS_CLIENT_ID = "..."\nEMAIL_DEFAULT_TO = "name@company.com"',
+                'MS_TENANT_ID = "..."\nMS_CLIENT_ID = "..."\nEMAIL_DEFAULT_TO = "name@company.com"\n'
+                '# optional: where the geocode map gets its tiles (default: Carto Voyager from OpenStreetMap data)\n'
+                'MAP_TILE_URL = "https://tiles.example.com/{z}/{x}/{y}.png"\nMAP_ATTRIBUTION = "(c) your tile provider"',
                 language="toml")
     st.caption(f"Build {BUILD_LABEL} ({BUILD_ID})")
 
@@ -4772,7 +4892,7 @@ def _step_quote():
                     ss.pop(k, None)
                 if not (ss.get("update_ctx") or (ss.get("rms_import_job") or {}).get("recovered")):
                     ss.pop("rms_import_job", None)
-                for k in ("geo_sel", "geo_ev", "geo_mapver", "geo_msg", "geo_view"):
+                for k in GEO_STATE_KEYS:
                     ss.pop(k, None)
                 preview_rows = _geo.ensure_rows(preview_rows)
                 ss["acc_df"], ss["loc_df"], ss["preview_rows"] = acc_df, loc_df, preview_rows
@@ -4789,7 +4909,9 @@ def _step_quote():
 
 
 # ---- Step 2: geocode review ---------------------------------------------------
-GEO_VIEWS = ["All locations", "Zoom to selected", "Click to place"]
+GEO_COMP_KEY = "geo_comp"
+GEO_NUDGE_FT = [1, 2, 5, 10, 25, 50, 100, 250, 500]
+GEO_UNDO_MAX = 60
 
 
 def _geo_rows() -> list:
@@ -4813,6 +4935,27 @@ def _geo_apply(rows, say: str = "") -> None:
     _save()
 
 
+def _geo_push(i: int) -> None:
+    """Remember location i as it is now, so the next change to it can be undone (as many steps back as you like)."""
+    rows = _geo_rows()
+    st_ = ss.setdefault("geo_undo", [])
+    st_.append({"idx": i, "snap": _geo.snapshot(rows[i])})
+    del st_[:-GEO_UNDO_MAX]
+
+
+def _geo_undo() -> None:
+    st_ = ss.get("geo_undo") or []
+    if not st_:
+        return
+    rows = _geo_rows()
+    item = st_.pop()
+    if 0 <= item["idx"] < len(rows):
+        _geo.restore(rows[item["idx"]], item["snap"])
+        ss["geo_sel"] = item["idx"]
+        ss["geo_focus_req"] = "visible"
+        _geo_apply(rows, f"Undone - row {item['idx'] + 1} is back where it was.")
+
+
 def _geo_all(include: bool) -> None:
     rows = _geo_rows()
     n = _geo.set_include_all(rows, include)
@@ -4822,6 +4965,7 @@ def _geo_all(include: bool) -> None:
 
 def _geo_include_one(i: int, key: str) -> None:
     rows = _geo_rows()
+    _geo_push(i)
     _geo.set_include(rows, i, bool(ss.get(key)))
     _geo_apply(rows)
 
@@ -4833,11 +4977,14 @@ def _geo_coords_typed(i: int, key: str) -> None:
         ss["geo_msg"] = ("error", why)
         ss["geo_ev"] = ss.get("geo_ev", 0) + 1                    # put the old value back in the box
         return
+    _geo_push(i)
     ok, msg = _geo.set_point(rows, i, pt[0], pt[1])
     if not ok:
+        ss["geo_undo"].pop()
         ss["geo_msg"] = ("error", msg)
         ss["geo_ev"] = ss.get("geo_ev", 0) + 1
         return
+    ss["geo_focus_req"] = "visible"
     _geo_apply(rows)
     if msg:
         ss["geo_msg"] = ("warning", msg)
@@ -4847,115 +4994,119 @@ def _geo_nudge(i: int, north: float, east: float) -> None:
     rows = _geo_rows()
     r = rows[i]
     if not _geo.has_coords(r):
-        ss["geo_msg"] = ("error", "This location has no coordinates yet - paste some first.")
+        ss["geo_msg"] = ("error", "This location has no coordinates yet - drag its pin onto the map, or paste some.")
         return
     step = float(ss.get("geo_step", 10))
-    lat, lon = _geo.nudge(float(r["Latitude"]), float(r["Longitude"]), north * step, east * step)
+    lat, lon = _geo.nudge_ft(float(r["Latitude"]), float(r["Longitude"]), north * step, east * step)
+    _geo_push(i)
     ok, msg = _geo.set_point(rows, i, lat, lon)
     if ok:
+        ss["geo_focus_req"] = "visible"
         _geo_apply(rows)
         if msg:
             ss["geo_msg"] = ("warning", msg)
     else:
+        ss["geo_undo"].pop()
         ss["geo_msg"] = ("error", msg)
 
 
 def _geo_reset(i: int) -> None:
     rows = _geo_rows()
+    _geo_push(i)
     _geo.reset_point(rows, i)
+    ss["geo_focus_req"] = "visible"
     _geo_apply(rows, "Put back where the address was geocoded.")
 
 
-def _geo_clicked() -> None:
-    """A click on the map arrives as the chart's selection. In 'place' mode a click on a square moves the selected location there;
-    otherwise a click on a point selects that location. Run BEFORE the widgets are drawn, so the selection box can follow it."""
-    ver = ss.get("geo_mapver", 0)
-    ev = ss.get(f"geo_map_{ver}")
-    if not ev:
+def _geo_sel_changed() -> None:
+    ss["geo_focus_req"] = "selected"                               # picked from the list: zoom the map to it
+
+
+def _geo_map_events(rows) -> None:
+    """What the map sent since the last run - handled BEFORE any widget is drawn, so the location list can follow a click on a pin.
+    'select' = a pin was clicked; 'move' = a pin was dropped somewhere. Several quick moves arrive together and are all applied."""
+    sid = ss.get("geo_sid")
+    evs = _geomap.new_events(ss.get(GEO_COMP_KEY), sid, ss.get("geo_done", 0))
+    if not evs:
         return
-    try:
-        sel = getattr(ev, "selection", None) or (ev.get("selection") if hasattr(ev, "get") else None)
-        objs = getattr(sel, "objects", None) or (sel.get("objects") if hasattr(sel, "get") else None) or {}
-    except Exception:                                              # noqa: BLE001
-        return
-    rows = _geo_rows()
-    cell = (objs.get("grid") or [None])[0] if hasattr(objs, "get") else None
-    pt = (objs.get("pts") or [None])[0] if hasattr(objs, "get") else None
-    i = int(ss.get("geo_sel", 0))
-    if cell and 0 <= i < len(rows):
-        ok, msg = _geo.set_point(rows, i, cell.get("lat"), cell.get("lon"))
-        ss["geo_mapver"] = ver + 1                                  # a fresh chart: its old click must not fire again
-        if ok:
-            _geo_apply(rows)
-            if msg:
-                ss["geo_msg"] = ("warning", msg)
+    changed, last_msg = False, None
+    for e in evs:
+        ss["geo_done"] = max(ss.get("geo_done", 0), e["n"])
+        i = e["idx"]
+        if not (0 <= i < len(rows)):
+            continue
+        if e["event"] == "select":
+            ss["geo_sel"] = i
+            ss["geo_from_map"] = i
         else:
-            ss["geo_msg"] = ("error", msg)
-    elif pt and pt.get("idx") is not None:
-        ss["geo_sel"] = int(pt["idx"])
-        ss["geo_mapver"] = ver + 1
+            _geo_push(i)
+            ok, msg = _geo.set_point(rows, i, e.get("lat"), e.get("lon"))
+            if ok:
+                changed = True
+                ss["geo_sel"] = i
+                ss["geo_from_map"] = i
+                if msg:
+                    last_msg = ("warning", msg)
+            else:
+                ss["geo_undo"].pop()
+                last_msg = ("error", msg)
+    if changed:
+        _geo_apply(rows)
+    if last_msg:
+        ss["geo_msg"] = last_msg
 
 
-def _geo_deck(rows, sel: int, view: str, step_m: float):
-    """The map: every location, the selected one ringed, hand-placed points joined to where the geocoder put them, and - in place
-    mode - a grid of squares around the selected location to click."""
-    pts, orig, moves, ring = [], [], [], []
+def _geo_pins(rows) -> list:
+    out = []
+    for i, r in enumerate(rows):
+        has, sent, moved = _geo.has_coords(r), bool(r.get("Include", True)), bool(r.get("Moved"))
+        col = [140, 140, 140] if not sent else [37, 99, 235] if moved else list(resolution_marker_color(r.get("Resolution Code"), True))[:3]
+        if not has:
+            col = [234, 88, 12]
+        p = {"idx": i, "num": i + 1, "has": has, "col": col, "sent": sent, "moved": moved,
+             "label": f"{i + 1} · {r.get('STREETNAME', '')}, {r.get('CITY', '')}  -  {_geo.status_of(r)}"}
+        if has:
+            p["lat"], p["lon"] = float(r["Latitude"]), float(r["Longitude"])
+        if moved and _geo._f(r.get("Orig Latitude")) is not None:
+            p["olat"], p["olon"] = float(r["Orig Latitude"]), float(r["Orig Longitude"])
+        out.append(p)
+    return out
+
+
+def _geo_fallback_deck(rows, sel: int):
+    """Used only if the interactive map cannot be created here: every location, the selected one ringed; click a dot to select it."""
+    pts, ring = [], []
     for i, r in enumerate(rows):
         if not _geo.has_coords(r):
             continue
         lat, lon = float(r["Latitude"]), float(r["Longitude"])
-        sent = bool(r.get("Include", True))
-        if not sent:
-            col = [140, 140, 140, 190]
-        elif r.get("Moved"):
-            col = [37, 99, 235, 235]
-        else:
-            col = resolution_marker_color(r.get("Resolution Code"), True)
-        label = f"{i + 1} · {r.get('STREETNAME', '')}, {r.get('CITY', '')}  -  {_geo.status_of(r)}"
-        pts.append({"idx": i, "lon": lon, "lat": lat, "fill_color": col, "label": label})
-        if r.get("Moved") and _geo._f(r.get("Orig Latitude")) is not None:
-            moves.append({"o_lon": float(r["Orig Longitude"]), "o_lat": float(r["Orig Latitude"]), "lon": lon, "lat": lat,
-                          "label": f"Moved from where the address geocoded ({i + 1})"})
-            orig.append({"lon": float(r["Orig Longitude"]), "lat": float(r["Orig Latitude"]), "label": f"Where the address geocoded ({i + 1})"})
+        col = [140, 140, 140, 190] if not r.get("Include", True) else [37, 99, 235, 235] if r.get("Moved") else resolution_marker_color(r.get("Resolution Code"), True)
+        pts.append({"idx": i, "lon": lon, "lat": lat, "fill_color": col, "label": f"{i + 1} · {r.get('STREETNAME', '')}  -  {_geo.status_of(r)}"})
         if i == sel:
-            ring.append({"lon": lon, "lat": lat, "label": label})
-    place = view == GEO_VIEWS[2]
-    layers = []
-    if moves:
-        layers.append(pdk.Layer("LineLayer", data=moves, id="moves", get_source_position="[o_lon, o_lat]",
-                                get_target_position="[lon, lat]", get_color=[37, 99, 235, 200], get_width=2, width_min_pixels=2))
-        layers.append(pdk.Layer("ScatterplotLayer", data=orig, id="orig", get_position="[lon, lat]", filled=False, stroked=True,
-                                get_line_color=[120, 120, 120, 220], line_width_min_pixels=2, get_radius=4, radius_min_pixels=6))
-    layers.append(pdk.Layer("ScatterplotLayer", data=pts, id="pts", get_position="[lon, lat]", get_fill_color="fill_color",
-                            get_radius=250 if not place else 2, radius_min_pixels=6 if not place else 5, radius_max_pixels=18,
-                            pickable=not place, stroked=True, get_line_color=[255, 255, 255], line_width_min_pixels=1))
+            ring.append({"lon": lon, "lat": lat})
+    if not pts:
+        return None
+    layers = [pdk.Layer("ScatterplotLayer", data=pts, id="pts", get_position="[lon, lat]", get_fill_color="fill_color", get_radius=250,
+                        radius_min_pixels=6, radius_max_pixels=18, pickable=True, stroked=True, get_line_color=[255, 255, 255], line_width_min_pixels=1)]
     if ring:
         layers.append(pdk.Layer("ScatterplotLayer", data=ring, id="ring", get_position="[lon, lat]", filled=False, stroked=True,
-                                get_line_color=[234, 88, 12, 255], line_width_min_pixels=3, get_radius=10, radius_min_pixels=14,
-                                radius_max_pixels=26))
-    if place and ring:
-        cells = _geo.grid_cells(ring[0]["lat"], ring[0]["lon"], step_m, 41)
-        for k, c in enumerate(cells):
-            iy, ix = divmod(k, 41)
-            c["label"] = f"Click to place the pin here ({c['lat']:.6f}, {c['lon']:.6f})"
-            c["fill"] = [37, 99, 235, 46 if (ix + iy) % 2 else 14]            # a checkerboard shows the squares
-        # one non-composite layer, and no extra line layer: both a composite layer and a second layer of lines made clicks unreliable
-        layers.append(pdk.Layer("SolidPolygonLayer", data=cells, id="grid", get_polygon="polygon", get_fill_color="fill", filled=True,
-                                extruded=False, pickable=True, auto_highlight=True, highlight_color=[37, 99, 235, 150]))
-    if place and ring:
-        lat0, lon0, zoom = ring[0]["lat"], ring[0]["lon"], _geo.zoom_for_span(ring[0]["lat"], 41 * step_m, 500)
-    elif view == GEO_VIEWS[1] and ring:
-        lat0, lon0, zoom = ring[0]["lat"], ring[0]["lon"], _geo.zoom_for_span(ring[0]["lat"], 900, 640)
-    elif pts:
-        lats, lons = [p["lat"] for p in pts], [p["lon"] for p in pts]
-        lat0, lon0 = (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2
-        span = max(_geo.haversine_m(min(lats), lon0, max(lats), lon0), _geo.haversine_m(lat0, min(lons), lat0, max(lons)), 400.0)
-        zoom = min(16.0, _geo.zoom_for_span(lat0, span * 1.4, 640))
-    else:
-        return None
-    return pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(latitude=lat0, longitude=lon0, zoom=zoom, pitch=0),
-                    map_provider="carto", map_style="light",
-                    tooltip={"html": "{label}", "style": {"backgroundColor": "#14304D", "color": "white"}})
+                                get_line_color=[234, 88, 12, 255], line_width_min_pixels=3, get_radius=10, radius_min_pixels=14, radius_max_pixels=26))
+    lats, lons = [p["lat"] for p in pts], [p["lon"] for p in pts]
+    lat0, lon0 = (min(lats) + max(lats)) / 2, (min(lons) + max(lons)) / 2
+    span = max(_geo.haversine_m(min(lats), lon0, max(lats), lon0), _geo.haversine_m(lat0, min(lons), lat0, max(lons)), 400.0)
+    return pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(latitude=lat0, longitude=lon0, zoom=min(16.0, _geo.zoom_for_span(lat0, span * 1.4, 640))),
+                    map_provider="carto", map_style="light", tooltip={"html": "{label}"})
+
+
+def _geo_fallback_clicked(rows) -> None:
+    ev = ss.get("geo_fb_map")
+    try:
+        objs = ev.selection.objects if ev else {}
+        pt = (objs.get("pts") or [None])[0]
+    except Exception:                                              # noqa: BLE001
+        return
+    if pt and pt.get("idx") is not None and int(pt["idx"]) != ss.get("geo_sel"):
+        ss["geo_sel"] = int(pt["idx"])
 
 
 def _step_geocode():
@@ -4965,14 +5116,26 @@ def _step_geocode():
             _goto(S_QUOTE)
         return
     acc_df, loc_df = ss["acc_df"], ss["loc_df"]
-    _update_banner()
-    _stale_files_warning()
+    # Everything that can appear or disappear while a pin is being moved lives in ONE container that is always there. If an alert were
+    # added or removed directly above the map, Streamlit would see the map at a new position and rebuild it - and a rebuilt map loses
+    # the pan and zoom the user had.
+    top_alerts = st.container()
+    with top_alerts:
+        _update_banner()
+        _stale_files_warning()
     rows = _geo_rows()
     n = len(rows)
+    comp = _geomap.get_component()
+    if not ss.get("geo_sid"):
+        ss["geo_sid"], ss["geo_done"] = uuid.uuid4().hex[:8], 0
+        ss["geo_focus"] = {"token": 1, "mode": "fit"}
     if n:
         if not isinstance(ss.get("geo_sel"), int) or not (0 <= ss["geo_sel"] < n):
             ss["geo_sel"] = next((i for i, r in enumerate(rows) if not _geo.has_coords(r)), 0)
-        _geo_clicked()                                                 # a click on the map from last run
+        if comp is not None:
+            _geo_map_events(rows)                                      # a pin picked up / dropped since the last run
+        else:
+            _geo_fallback_clicked(rows)
     failed, coarse = ss.get("geo_failed") or [], ss.get("geo_coarse") or []
     cnt = _geo.counts(rows)
     tiv = _draft_tiv(ss["draft"])
@@ -4983,15 +5146,20 @@ def _step_geocode():
             ("RMS will geocode", f"{cnt['rms_geocodes']:,}", "sent without coordinates", GOLD if cnt["rms_geocodes"] else "#2E7D5B"),
             ("Placed by hand", f"{cnt['moved']:,}", "pin moved on the map", TEAL if cnt["moved"] else "#8A94A6"),
             ("Total TIV", _kfmt(tiv, True), "building + contents + BI", "#8A94A6")]), unsafe_allow_html=True)
-    if cnt["no_match"]:
-        nomatch = [(k + 1, str(r.get("STREETNAME", ""))) for k, r in enumerate(rows) if not _geo.has_coords(r)]
-        st.warning(f"{cnt['no_match']} location(s) did not geocode, so no coordinates are sent and RMS will geocode them: "
-                   + "; ".join(f"row {k} ({street[:30]})" for k, street in nomatch[:8]) + (" ..." if len(nomatch) > 8 else "")
-                   + ". You can also fix the address (step 1) or place the pin by hand below.")
-    if coarse:
-        st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
-                   + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
-                   + (" ..." if len(coarse) > 6 else "") + ". Place the pin by hand, or let RMS geocode them.")
+    alerts = st.container()                                            # fixed slot: see the note above
+    with alerts:
+        if cnt["no_match"]:
+            nomatch = [(k + 1, str(r.get("STREETNAME", ""))) for k, r in enumerate(rows) if not _geo.has_coords(r)]
+            st.warning(f"{cnt['no_match']} location(s) did not geocode, so no coordinates are sent and RMS will geocode them: "
+                       + "; ".join(f"row {k} ({street[:30]})" for k, street in nomatch[:8]) + (" ..." if len(nomatch) > 8 else "")
+                       + ". You can also fix the address (step 1), or select the row and drag its pin from the corner of the map onto the building.")
+        if coarse:
+            st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
+                       + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
+                       + (" ..." if len(coarse) > 6 else "") + ". Drag the pin onto the building, or let RMS geocode them.")
+        _gm = ss.pop("geo_msg", None)
+        if _gm:
+            {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])
 
     _sec("Coordinates")
     b1, b2, b3 = st.columns([2.2, 2.6, 4])
@@ -5002,23 +5170,14 @@ def _step_geocode():
               help="Leave latitude, longitude and the match code blank for every location, so RMS geocodes them itself during "
                    "the geocode + hazard step.")
     b3.caption("Sending coordinates keeps the address match found here. Leaving them out lets RMS geocode the location itself. "
-               "Choose per location in the table, or on the map.")
-    _gm = ss.pop("geo_msg", None)
-    if _gm:
-        {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])
+               "Choose per location in the table, or on the right of the map.")
 
     if n:
         ss.setdefault("geo_step", 10)
-        ss.setdefault("geo_cell", 10)
-        if ss.get("geo_view") not in GEO_VIEWS:
-            ss["geo_view"] = GEO_VIEWS[0]
-        view = ss["geo_view"]
-        place = view == GEO_VIEWS[2]
-        step_m = float(ss.get("geo_cell", 10))
-        left, right = st.columns([2.1, 1])
+        left, right = st.columns([2.2, 1])
         with right:
             st.markdown("**Move a point**")
-            st.selectbox("Location", range(n), key="geo_sel", label_visibility="collapsed",
+            st.selectbox("Location", range(n), key="geo_sel", label_visibility="collapsed", on_change=_geo_sel_changed,
                          format_func=lambda i: f"{i + 1} · {str(rows[i].get('STREETNAME', ''))[:26]}, {str(rows[i].get('CITY', ''))[:14]}")
             i = int(ss["geo_sel"])
             r = rows[i]
@@ -5031,12 +5190,7 @@ def _step_geocode():
                           placeholder="37.789700, -122.399600",
                           help="Type or paste a latitude and longitude - for example the numbers you get by right-clicking a point on "
                                "Google Maps or Bing Maps, a Google Maps link, or degrees / minutes / seconds. Press Enter to apply.")
-            if place:
-                st.selectbox("Square size", [2, 5, 10, 25, 50, 100], key="geo_cell", format_func=lambda m: f"{m} m",
-                             help="Each click places the pin at the centre of a square this size. Use a small square for a precise "
-                                  "spot, a large one to cover more ground.")
-                st.caption(f"The grid covers {41 * int(step_m):,} m either way. Hover to see where a click will land.")
-            st.selectbox("Nudge by", [1, 2, 5, 10, 25, 50, 100, 250], key="geo_step", format_func=lambda m: f"{m} m")
+            st.selectbox("Nudge by", GEO_NUDGE_FT, key="geo_step", format_func=lambda ft: f"{ft} ft")
             n1, n2, n3, n4 = st.columns(4)
             n1.button("↑ N", key="geo_n", width="stretch", on_click=_geo_nudge, args=(i, 1, 0))
             n2.button("↓ S", key="geo_s", width="stretch", on_click=_geo_nudge, args=(i, -1, 0))
@@ -5047,36 +5201,44 @@ def _step_geocode():
                       disabled=not _geo.has_coords(r), on_change=_geo_include_one, args=(i, ik),
                       help="Off: the coordinates are left out of the LOC file and RMS geocodes this location itself.")
             c1, c2 = st.columns(2)
-            c1.button("Put it back", key="geo_reset", width="stretch", on_click=_geo_reset, args=(i,),
+            c1.button("Undo", key="geo_undo_btn", width="stretch", on_click=_geo_undo, disabled=not ss.get("geo_undo"),
+                      help=f"Take back the last change ({len(ss.get('geo_undo') or [])} step(s) remembered).")
+            c2.button("Put it back", key="geo_reset", width="stretch", on_click=_geo_reset, args=(i,),
                       disabled=not r.get("Moved"), help="Return to where the address was geocoded.")
             if _geo.has_coords(r):
-                c2.link_button("Google Maps", _geo.google_maps_url(float(r["Latitude"]), float(r["Longitude"])), width="stretch",
+                st.link_button("Open in Google Maps (satellite)", _geo.google_maps_url(float(r["Latitude"]), float(r["Longitude"])), width="stretch",
                                help="Opens a satellite view of this spot in a new tab. Right-click the building, click the coordinates "
                                     "that appear to copy them, and paste them into the box above.")
         with left:
-            st.radio("Map view", GEO_VIEWS, key="geo_view", horizontal=True, label_visibility="collapsed",
-                     help="All locations: click a dot to select it.  Zoom to selected: a close view of the selected location.  "
-                          "Click to place: a grid of squares appears around the selected location - click the square the building "
-                          "is in and the pin moves there.")
-            deck = _geo_deck(rows, i, view, step_m)
-            if deck is None:
-                st.info("No location has coordinates to plot. Paste coordinates for a location in the box on the right, or let RMS geocode them.")
-            else:
-                mk = f"geo_map_{ss.get('geo_mapver', 0)}"
-                try:
-                    st.pydeck_chart(deck, on_select="rerun", selection_mode="single-object", key=mk, height=520)
-                except TypeError:                                          # an older Streamlit: no click events
-                    st.pydeck_chart(deck)
-                    st.caption("This version of Streamlit cannot read clicks on the map - use the box on the right.")
-                st.markdown('<div class="legend">Dot colour = geocode precision'
+            if comp is not None:
+                fo = ss["geo_focus"]
+                req = ss.pop("geo_focus_req", None)
+                if req and ss.get("geo_from_map") != i:
+                    fo = ss["geo_focus"] = {"token": fo["token"] + 1, "mode": req}
+                ss["geo_from_map"] = None
+                _geomap.render(comp, key=GEO_COMP_KEY, sid=ss["geo_sid"], ack=ss.get("geo_done", 0), pins=_geo_pins(rows), sel=i,
+                               focus_token=fo["token"], focus=fo["mode"], height=560,
+                               tile_url=_secret("MAP_TILE_URL"), attribution=_secret("MAP_ATTRIBUTION"))
+                st.markdown('<div class="legend">Pin colour = geocode precision'
                             '<span style="background:#228B22"></span>street level or better'
                             '<span style="background:#FFC107"></span>postcode / city'
                             '<span style="background:#DC3545"></span>county or coarser'
                             '<span style="background:#2563EB"></span>placed by hand'
                             '<span style="background:#8C8C8C"></span>not sent (RMS geocodes)'
-                            '<span style="background:#EA580C"></span>selected</div>', unsafe_allow_html=True)
-                st.caption("Click a dot to select that location." if not place else
-                           "Click a square to place the pin of the selected location there.")
+                            '<span style="background:#EA580C"></span>selected / no coordinates yet</div>', unsafe_allow_html=True)
+                st.caption("Click a pin to select it. **Pick a pin up and drop it where the building is** - as many times as you like; "
+                           "Undo takes the last move back. Drag the map to pan, scroll to zoom. Distances are in feet.")
+            else:
+                deck = _geo_fallback_deck(rows, i)
+                if deck is None:
+                    st.info("No location has coordinates to plot.")
+                else:
+                    try:
+                        st.pydeck_chart(deck, on_select="rerun", selection_mode="single-object", key="geo_fb_map", height=520)
+                    except TypeError:
+                        st.pydeck_chart(deck)
+                st.warning("The drag-and-drop map could not start here, so this map can only select a location. "
+                           "Use the box on the right (or Nudge) to move a point.")
 
         with st.expander("Locations table  -  tick which locations send coordinates, or edit them", expanded=n <= 12):
             ev = ss.get("geo_ev", 0)
@@ -5096,6 +5258,9 @@ def _step_geocode():
                       for r in rows]
             after = [(t["Include"], _geo._f(t["Latitude"]), _geo._f(t["Longitude"])) for t in tbl]
             if before != after:
+                for k in range(n):
+                    if before[k] != after[k]:
+                        _geo_push(k)
                 probs = _geo.apply_table(rows, tbl)
                 _geo_apply(rows)
                 if probs:
