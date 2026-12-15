@@ -1,19 +1,7 @@
 """
-rms_workbook.py - writes the results workbook with the SAME sheets / cell positions the VBA produces.
-
-    Results             RP_ResetForNewRun + RP_PullEpForAnalysis      (GU + GR, AEP/OEP)
-    Meta                16-column schema (+ grouped analysis row from MI_AppendGroupedAnalysisToMeta)
-    RDS Events          RP_PullRdsForAnalysis + RP_FormatRdsEvents
-    RDS Debug           RP_LogDebug
-    Top Locations       RP_PullTopLocationsForAnalysis + RP_FormatTopLocations
-    Top Locations Debug
-    Marginal Impact     MI_WriteLabelScaffold / MI_WriteResultBlock / MI_WriteMarginalBlock
-    Locations / Map     modLocationsHazard
-    Report Summary      modReportSummary (every block, number format, colour and CF rule)
-
-NOT reproduced (they are workbook templates / PivotTables, not VBA output): the per-layer 'EP Gross'
-copy tabs and the 'Exposure Summary' PivotTable. Report Summary reads the same numbers straight from
-the API data instead of from those tabs.
+rms_workbook.py - writes the results workbook with the SAME sheets / cell positions the VBA produces
+(Results, Meta, RDS Events/Debug, Top Locations/Debug, Marginal Impact, Locations, Map, Report Summary) and
+exposes pure-Python summary helpers (breakdown_data, top_data, ...) that the Streamlit results screen reuses.
 """
 from __future__ import annotations
 
@@ -21,14 +9,73 @@ import re
 from datetime import datetime
 from io import BytesIO
 
-from openpyxl import Workbook
-from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
-
 from rms_results import (ALL_LOC_HEADERS, EVENT_MAP, RP_LIST, TOPLOC_HEADERS, to_num)
 
-# ---------------------------------------------------------------------------
+
+def _ensure_openpyxl():
+    """Make sure openpyxl can be imported with NO requirements.txt: installed -> pip -> pip --user -> uv ->
+    download the pure-Python wheels straight from PyPI and put them on sys.path."""
+    try:
+        import openpyxl  # noqa: F401
+        return
+    except ImportError:
+        pass
+    import importlib
+    import io
+    import json as _json
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    problems = []
+    for cmd in ([sys.executable, "-m", "pip", "install", "--quiet", "openpyxl"],
+                [sys.executable, "-m", "pip", "install", "--quiet", "--user", "openpyxl"],
+                ["uv", "pip", "install", "--quiet", "--python", sys.executable, "openpyxl"]):
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=180)
+            importlib.invalidate_caches()
+            import openpyxl  # noqa: F401
+            return
+        except Exception as exc:                                    # noqa: BLE001
+            problems.append(f"{' '.join(cmd[:4])}: {type(exc).__name__}")
+    try:
+        target = os.path.join(tempfile.gettempdir(), "rms_pydeps")
+        os.makedirs(target, exist_ok=True)
+        for pkg in ("et_xmlfile", "openpyxl"):
+            with urllib.request.urlopen(f"https://pypi.org/pypi/{pkg}/json", timeout=30) as r:
+                meta = _json.load(r)
+            wheel = next(u for u in meta["urls"]
+                         if u["packagetype"] == "bdist_wheel" and u["filename"].endswith("none-any.whl"))
+            with urllib.request.urlopen(wheel["url"], timeout=120) as r:
+                data = r.read()
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(target)
+        if target not in sys.path:
+            sys.path.insert(0, target)
+        importlib.invalidate_caches()
+        import openpyxl  # noqa: F401
+        return
+    except Exception as exc:                                        # noqa: BLE001
+        problems.append(f"PyPI wheel download: {type(exc).__name__}: {exc}")
+    raise ImportError("openpyxl is not installed and could not be installed automatically. "
+                      "Attempts: " + " | ".join(problems) + ". Fix: add a file named requirements.txt "
+                      "containing the single line 'openpyxl' to the repo, then reboot the app.")
+
+
+_OPENPYXL_ERROR = None
+try:
+    _ensure_openpyxl()
+    from openpyxl import Workbook
+    from openpyxl.formatting.rule import FormulaRule
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+except Exception as _exc:                       # noqa: BLE001
+    # Do NOT fail the import: the API pull and on-screen results work without openpyxl.
+    _OPENPYXL_ERROR = _exc
+
 _NUM_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
 
 
@@ -43,16 +90,12 @@ def xl(v):
 
 
 def vba_rgb(n: int) -> str:
-    """VBA Long colour (BGR) -> 'RRGGBB'."""
     return f"{n & 255:02X}{(n >> 8) & 255:02X}{(n >> 16) & 255:02X}"
 
 
-GREY = "D9D9D9"
-BLUE = "0066CC"
-ZEBRA = "F2F2F2"
-CLR_BANNER = vba_rgb(8465185)     # navy
-CLR_SECTION = vba_rgb(15987699)   # light grey/blue
-
+GREY, BLUE, ZEBRA = "D9D9D9", "0066CC", "F2F2F2"
+CLR_BANNER = vba_rgb(8465185)
+CLR_SECTION = vba_rgb(15987699)
 TIV_FMT = '#,##0;(#,##0);"-"'
 
 
@@ -64,8 +107,7 @@ def _autofit(ws, first_col=1, last_col=None, cap=80, skip_cols=(), min_w=8.43):
     last_col = last_col or ws.max_column
     merged = set()
     for rng in ws.merged_cells.ranges:
-        for row in ws.iter_rows(min_row=rng.min_row, max_row=rng.max_row,
-                                min_col=rng.min_col, max_col=rng.max_col):
+        for row in ws.iter_rows(min_row=rng.min_row, max_row=rng.max_row, min_col=rng.min_col, max_col=rng.max_col):
             for cell in row:
                 merged.add(cell.coordinate)
     for c in range(first_col, last_col + 1):
@@ -77,7 +119,7 @@ def _autofit(ws, first_col=1, last_col=None, cap=80, skip_cols=(), min_w=8.43):
             if cell.value is None or cell.coordinate in merged:
                 continue
             v = cell.value
-            if isinstance(v, float) or isinstance(v, int):
+            if isinstance(v, (float, int)):
                 n = len(f"{v:,.0f}") if "#,##0" in (cell.number_format or "") else len(str(v))
             else:
                 n = len(str(v))
@@ -142,9 +184,6 @@ def write_results(wb, entries):
     return ws
 
 
-# ===========================================================================
-# Meta / RDS / Top Locations
-# ===========================================================================
 META_HEADERS = ["Analysis ID", "Analysis Name", "Layer", "Peril", "Region", "Engine Version",
                 "Loss Amplification", "Currency Code", "Currency Name", "Currency Vintage",
                 "Model Profile", "Output Profile", "Username", "Exposure Name", "Description", "Analysis URL"]
@@ -183,9 +222,8 @@ def write_rds_events(wb, rds_cols):
         for c in range(1, last_col + 1):
             ws.cell(r, c).font = Font(bold=True)
     for c in range(1, last_col + 1):
-        cell = ws.cell(1, c)
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = _fill(BLUE)
+        ws.cell(1, c).font = Font(bold=True, color="FFFFFF")
+        ws.cell(1, c).fill = _fill(BLUE)
     for r in range(2, last_row + 1):
         for c in range(3, last_col + 1):
             ws.cell(r, c).number_format = "#,##0"
@@ -233,9 +271,8 @@ def write_top_locations(wb, blocks):
             r += 1
     last = ws.max_row
     for c in range(1, 20):
-        cell = ws.cell(1, c)
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.fill = _fill(BLUE)
+        ws.cell(1, c).font = Font(bold=True, color="FFFFFF")
+        ws.cell(1, c).fill = _fill(BLUE)
     for rr in range(2, last + 1):
         for c in range(16, 20):
             ws.cell(rr, c).number_format = "#,##0"
@@ -248,9 +285,6 @@ def write_top_locations(wb, blocks):
     return ws
 
 
-# ===========================================================================
-# Locations / Map
-# ===========================================================================
 def write_locations(wb, locs):
     ws = wb.create_sheet("Locations")
     for c, h in enumerate(ALL_LOC_HEADERS, 1):
@@ -258,9 +292,7 @@ def write_locations(wb, locs):
     for r, d in enumerate(locs, 2):
         for c, h in enumerate(ALL_LOC_HEADERS, 1):
             v = d.get(h)
-            if h != "Postal Code":
-                v = xl(v)
-            ws.cell(r, c, v)
+            ws.cell(r, c, v if h == "Postal Code" else xl(v))
     last = max(len(locs) + 1, 1)
     for r in range(2, last + 1):
         for c in range(5, 9):
@@ -312,8 +344,6 @@ def _mi_scaffold(ws, base):
 
 
 def _mi_header(ws, start_col, end_col, text, green=False):
-    if end_col <= start_col:
-        end_col = start_col
     if end_col > start_col:
         ws.merge_cells(start_row=1, start_column=start_col, end_row=1, end_column=end_col)
     cell = ws.cell(1, start_col, text)
@@ -323,8 +353,7 @@ def _mi_header(ws, start_col, end_col, text, green=False):
 
 
 def _mi_result_block(ws, d, label, analysis_id, base, col, layer):
-    start = col
-    n = len(RP_LIST)
+    start, n = col, len(RP_LIST)
     for p in ("GU", "GR", "RL"):
         for ep in ("AEP", "OEP"):
             arr = d["epDict"].get(f"{p}_{ep}")
@@ -348,8 +377,7 @@ def _mi_result_block(ws, d, label, analysis_id, base, col, layer):
 
 
 def _mi_marginal_block(ws, g, p_, label, base, col, layer):
-    start = col
-    n = len(RP_LIST)
+    start, n = col, len(RP_LIST)
     for p in ("GU", "GR", "RL"):
         for ep in ("AEP", "OEP"):
             k = f"{p}_{ep}"
@@ -362,12 +390,11 @@ def _mi_marginal_block(ws, g, p_, label, base, col, layer):
             for r, v in vals.items():
                 ws.cell(r, col, xl(v) if v != "" else None)
             ga, pa = g["epDict"][k], p_["epDict"][k]
-            # VBA: Empty array slots are IsNumeric()==True and count as 0
             for ii in range(n):
                 ws.cell(base + ii, col, _num(ga[ii]) - _num(pa[ii]))
             gs, ps = g["statsDict"].get(p, (None,) * 3), p_["statsDict"].get(p, (None,) * 3)
             for j in range(3):
-                if gs[j] is not None and ps[j] is not None:      # blank/non-numeric -> not written
+                if gs[j] is not None and ps[j] is not None:
                     ws.cell(base + n + j, col, gs[j] - ps[j])
             col += 1
     if col > start:
@@ -387,7 +414,7 @@ def write_marginal_impact(wb, mi):
     col = _mi_result_block(ws, mi["grouped"], "Quote + Portfolio (Grouped)", mi["group_id"], base, col, layer)
     col = _mi_marginal_block(ws, mi["grouped"], mi["portfolio"], "Marginal Impact (Grouped minus Portfolio)",
                              base, col, layer)
-    _autofit(ws, 2, max(col - 1, 2), skip_cols=())
+    _autofit(ws, 2, max(col - 1, 2))
     ws.column_dimensions["A"].width = 22
     return ws
 
@@ -443,9 +470,7 @@ def _category_rows(locs, header):
         return []
     acc = {}
     for d in locs:
-        lbl = _cs(d.get(header))
-        if lbl == "":
-            lbl = "Unknown"
+        lbl = _cs(d.get(header)) or "Unknown"
         tiv = _num(d.get("Location TIV"))
         k = lbl.lower()
         if k in acc:
@@ -457,22 +482,13 @@ def _category_rows(locs, header):
 
 
 def _stories_rows(locs):
-    """RS_GetStoriesBandRows"""
     if not locs or "# of Stories" not in locs[0]:
         return []
     acc = {}
     for d in locs:
         n = to_num(d.get("# of Stories"))
-        if n is None or n <= 0:
-            band = "Unknown"
-        elif n <= 2:
-            band = "1-2"
-        elif n <= 5:
-            band = "3-5"
-        elif n <= 10:
-            band = "6-10"
-        else:
-            band = ">10"
+        band = ("Unknown" if (n is None or n <= 0) else "1-2" if n <= 2 else "3-5" if n <= 5
+                else "6-10" if n <= 10 else ">10")
         tiv = _num(d.get("Location TIV"))
         if band in acc:
             acc[band][1] += 1
@@ -522,15 +538,55 @@ def _hazard_tier(lbl, red, amber, green):
     if _in_list(lbl, amber):
         return "AMBER"
     if _in_list(lbl, green):
-        return "GREEN"          # HAZ_SHOW_GREEN = True
-    return "PINK"               # label in no list at all -> shown pink so it gets noticed
+        return "GREEN"
+    return "PINK"
+
+
+def breakdown_data(rows, order, add_extras=False):
+    """RS_WriteBreakdownBlock without the drawing -> ([(label,count,tiv)], total_count, total_tiv)."""
+    d1 = {}
+    for lbl, cnt, tiv in rows:
+        d1.setdefault(lbl.strip().lower(), (cnt, tiv))
+    use = _order_with_extras(order, rows) if add_extras else list(order)
+    if not use:
+        use = list(d1.keys())
+    matched = {u.lower() for u in use}
+    left_c = sum(v[0] for k, v in d1.items() if k not in matched)
+    left_t = sum(v[1] for k, v in d1.items() if k not in matched)
+    cidx = _find_catch_all(use)
+    out, tc, tt = [], 0, 0.0
+    for i, lab in enumerate(use):
+        cnt, tiv = d1.get(lab.lower(), (0, 0.0))
+        if i == cidx:
+            cnt, tiv = cnt + left_c, tiv + left_t
+        out.append((lab, cnt, tiv))
+        tc, tt = tc + cnt, tt + tiv
+    if cidx == -1 and (left_c != 0 or left_t != 0):
+        out.append(("Other", left_c, left_t))
+        tc, tt = tc + left_c, tt + left_t
+    return out, tc, tt
+
+
+def top_data(rows, n=TOP_N):
+    """Top-N categories by TIV plus an 'All other' remainder."""
+    ranked = sorted(rows, key=lambda x: -_num(x[2]))
+    top, rest = ranked[:n], ranked[n:]
+    out = [(a, b, c) for a, b, c in top]
+    if rest:
+        out.append(("All other", sum(r[1] for r in rest), sum(_num(r[2]) for r in rest)))
+    return out, sum(r[1] for r in rows), sum(_num(r[2]) for r in rows)
+
+
+def hazard_tier(lbl, kind="haz"):
+    if kind == "soil":
+        return _hazard_tier(lbl, SOIL_RED, SOIL_AMBER, SOIL_GREEN)
+    return _hazard_tier(lbl, HAZ_RED, HAZ_AMBER, HAZ_GREEN)
 
 
 class _RS:
     def __init__(self, ws, locs):
         self.ws, self.locs = ws, locs
 
-    # -- drawing helpers ------------------------------------------------
     def banner(self, r, text):
         for c in range(1, BANNER_LAST_COL + 1):
             cell = self.ws.cell(r, c)
@@ -541,8 +597,7 @@ class _RS:
     def box(self, r1, c1, r2, c2):
         if r2 < r1 or c2 < c1:
             return
-        hair = Side(style="hair", color="BFBFBF")
-        thin = Side(style="thin", color="595959")
+        hair, thin = Side(style="hair", color="BFBFBF"), Side(style="thin", color="595959")
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
                 self.ws.cell(r, c).border = Border(
@@ -568,42 +623,21 @@ class _RS:
             for k in range(3):
                 ws.cell(r, c + k).font = Font(bold=True)
 
-    # -- blocks ---------------------------------------------------------
     def breakdown(self, r0, c, title, rows, order, add_extras=False):
-        """RS_WriteBreakdownBlock(Loc) / RS_WriteStoriesBlock. Returns next free row."""
         self.title3(r0, c, title)
         r = r0 + 1
-        d1 = {}
-        for lbl, cnt, tiv in rows:
-            d1.setdefault(lbl.strip().lower(), (cnt, tiv))
-        use = _order_with_extras(order, rows) if add_extras else list(order)
-        if not use:
-            use = list(d1.keys())
-        matched = {u.lower() for u in use}
-        left_c = sum(v[0] for k, v in d1.items() if k not in matched)
-        left_t = sum(v[1] for k, v in d1.items() if k not in matched)
-        cidx = _find_catch_all(use)
-        tc = tt = 0.0
-        for i, lab in enumerate(use):
-            cnt, tiv = d1.get(lab.lower(), (0, 0.0))
-            if i == cidx:
-                cnt, tiv = cnt + left_c, tiv + left_t
+        out, tc, tt = breakdown_data(rows, order, add_extras)
+        for lab, cnt, tiv in out:
             self.row3(r, c, lab, cnt, tiv)
-            tc, tt = tc + cnt, tt + tiv
-            r += 1
-        if cidx == -1 and (left_c != 0 or left_t != 0):
-            self.row3(r, c, "Other", left_c, left_t)
-            tc, tt = tc + left_c, tt + left_t
             r += 1
         self.row3(r, c, "Grand Total", tc, tt, bold=True)
         self.box(r0, c, r, c + 2)
         return r + 1
 
     def top5(self, r0, c, title, rows):
-        """RS_WriteTop5Block(Loc)"""
         self.title3(r0, c, title)
         r = r0 + 1
-        top = sorted(rows, key=lambda x: -_num(x[2]))[:TOP_N]       # stable, descending by TIV
+        top = sorted(rows, key=lambda x: -_num(x[2]))[:TOP_N]
         tc = tt = 0.0
         for i in range(TOP_N):
             if i < len(top):
@@ -617,7 +651,6 @@ class _RS:
         return r + 1
 
     def hazard_block(self, r0, c, title, value_hdr, header):
-        """RS_WriteHazardBlock (flood)"""
         ws = self.ws
         ws.cell(r0, c, title).font = Font(bold=True)
         r = r0 + 1
@@ -633,16 +666,13 @@ class _RS:
             r += 1
             ws.cell(r, c, f"No data ({header} not found on Locations)")
         else:
-            def rank(s):
-                if to_num(s) is not None:
-                    return 0
-                return 2 if s.strip().lower() in ("unmapped", "unknown", "n/a", "error", "not looked up") else 1
-
             def less_key(x):
                 s = x[0]
-                rk = rank(s)
-                return (rk, to_num(s) if rk == 0 else 0, s.lower() if rk != 0 else "")
-
+                n = to_num(s)
+                if n is not None:
+                    return (0, n, "")
+                return (2 if s.strip().lower() in ("unmapped", "unknown", "n/a", "error", "not looked up") else 1,
+                        0, s.lower())
             for lbl, cnt, tiv in sorted(rows, key=less_key):
                 r += 1
                 cell = ws.cell(r, c)
@@ -662,7 +692,6 @@ class _RS:
         return r + 1
 
     def apply_hazard_cf(self, first, last, c, red, amber, green):
-        """RS_ApplyHazardCF: one rule per data row, only lit while Loc Count > 0."""
         if last < first:
             return
         ws = self.ws
@@ -707,7 +736,6 @@ class _RS:
 
 
 def layer_summary_rows(bundle) -> list:
-    """What the layer tab + RDS Events feed into 'Layer Statistics'."""
     rows = []
     mi = bundle.get("mi")
     k250 = RP_LIST.index(TARGET_RP)
@@ -745,22 +773,15 @@ def write_report_summary(wb, bundle, now=None):
     ws["F2"] = "Report generated: " + now.strftime("%d/%m/%Y %H:%M")
     ws["F2"].font = Font(italic=True)
 
-    # ---- Layer Statistics --------------------------------------------------
     r = 4
     rs.banner(r, "Layer Statistics (EQ, Gross Perspective)")
     r += 1
     hdr = r
     cRP, cLB, cP, cQ, cG, cM, cI = 6, 7, 8, 9, 10, 11, 12
     cRL, cE1, cE2, cE3 = 14, 15, 16, 17
-    ws.cell(r, 1, "Layer")
-    ws.cell(r, 2, "Pure Premium")
-    ws.cell(r, cRP, "Return Period ( OEP )")
-    ws.cell(r, cP, "Portfolio")
-    ws.cell(r, cQ, "Quote")
-    ws.cell(r, cG, "Quote + Portfolio")
-    ws.cell(r, cM, "Marginal Impact")
-    ws.cell(r, cI, "Impact %")
-    ws.cell(r, cRL, "RDS")
+    for c, t in ((1, "Layer"), (2, "Pure Premium"), (cRP, "Return Period ( OEP )"), (cP, "Portfolio"), (cQ, "Quote"),
+                 (cG, "Quote + Portfolio"), (cM, "Marginal Impact"), (cI, "Impact %"), (cRL, "RDS")):
+        ws.cell(r, c, t)
     for k, ev in enumerate(RDS_EVENTS):
         ws.cell(r, cE1 + k, ev)
     for a, b in ((1, 2), (cRP, cI), (cRL, cE3)):
@@ -773,7 +794,7 @@ def write_report_summary(wb, bundle, now=None):
     if not layer_rows:
         ws.cell(r, 1, "No layer tabs found - check Controls!D or 'Loss Overview' marker.")
     else:
-        for i, lr in enumerate(layer_rows):
+        for lr in layer_rows:
             ws.cell(r, 1, lr["layer"])
             ws.cell(r, 2, lr["pure_prem"])
             if r == first:
@@ -805,10 +826,8 @@ def write_report_summary(wb, bundle, now=None):
         rs.box(hdr, 1, total_row, 2)
         rs.box(hdr, cRP, last, cI)
         rs.box(hdr, cRL, last, cE3)
-    r = r + 1          # RS_WriteLayerStatistics returns r+1, caller adds 1 more
-    r = r + 1
+    r += 2
 
-    # ---- Exposure Summary --------------------------------------------------
     rs.banner(r, "Exposure Summary")
     r += 2
     total_tiv = sum(_num(d.get("Location TIV")) for d in locs)
@@ -835,14 +854,11 @@ def write_report_summary(wb, bundle, now=None):
 
     rs.banner(r, "Hazard Summary")
     r += 2
-    liq = rs.breakdown(r, COL1, "Liquefaction", _category_rows(locs, "liquefactionDescription"),
-                       HAZ_LEVEL_ORDER, add_extras=True)
+    liq = rs.breakdown(r, COL1, "Liquefaction", _category_rows(locs, "liquefactionDescription"), HAZ_LEVEL_ORDER, True)
     rs.apply_hazard_cf(r + 1, liq - 2, COL1, HAZ_RED, HAZ_AMBER, HAZ_GREEN)
-    lan = rs.breakdown(r, COL2, "Landslide", _category_rows(locs, "landslideDescription"),
-                       HAZ_LEVEL_ORDER, add_extras=True)
+    lan = rs.breakdown(r, COL2, "Landslide", _category_rows(locs, "landslideDescription"), HAZ_LEVEL_ORDER, True)
     rs.apply_hazard_cf(r + 1, lan - 2, COL2, HAZ_RED, HAZ_AMBER, HAZ_GREEN)
-    soi = rs.breakdown(r, COL3, "Soil Description", _category_rows(locs, "soilDescription"),
-                       SOIL_ORDER, add_extras=True)
+    soi = rs.breakdown(r, COL3, "Soil Description", _category_rows(locs, "soilDescription"), SOIL_ORDER, True)
     rs.apply_hazard_cf(r + 1, soi - 2, COL3, SOIL_RED, SOIL_AMBER, SOIL_GREEN)
     r = max(liq, lan, soi) + 1
 
@@ -861,19 +877,34 @@ def write_report_summary(wb, bundle, now=None):
     r = max(h) + 1
     rs.flood_key(r)
 
-    # RS_FormatReportSheet
-    _autofit(ws, 2, 21, skip_cols=(), cap=40)
+    _autofit(ws, 2, 21, cap=40)
     ws.column_dimensions["A"].width = 26
     ws.sheet_properties.tabColor = BLUE
     ws.sheet_view.showGridLines = False
     return ws
 
 
-# ===========================================================================
-def build_workbook(bundle: dict, now: datetime | None = None) -> bytes:
+def write_uw_notes(wb, notes: str, now=None):
+    ws = wb.create_sheet("UW Notes")
+    ws["A1"] = "Underwriter notes"
+    ws["A1"].font = Font(size=16, bold=True)
+    ws["A2"] = "Saved with the quote - " + (now or datetime.now()).strftime("%d/%m/%Y %H:%M")
+    ws["A2"].font = Font(italic=True, color="6E7681")
+    ws.column_dimensions["A"].width = 110
+    for i, line in enumerate(str(notes).replace("\r", "").split("\n"), start=4):
+        c = ws.cell(i, 1, line)
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[i].height = max(15, 15 * (1 + len(line) // 120))
+
+
+def build_workbook(bundle: dict, now: datetime | None = None, notes: str = "") -> bytes:
+    if _OPENPYXL_ERROR is not None:
+        raise RuntimeError(f"Excel export unavailable - {_OPENPYXL_ERROR}")
     wb = Workbook()
     wb.remove(wb.active)
     write_report_summary(wb, bundle, now)
+    if (notes or "").strip():
+        write_uw_notes(wb, notes, now)
     write_results(wb, bundle["analyses"])
     if bundle.get("mi"):
         write_marginal_impact(wb, bundle["mi"])

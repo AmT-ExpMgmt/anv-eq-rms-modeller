@@ -1,0 +1,99 @@
+#!/usr/bin/env python
+"""
+build.py - writes the single-file app (streamlit_app.py) from the sources in src/.
+
+    python build.py            rebuild streamlit_app.py
+    python build.py --check    exit 1 if streamlit_app.py is out of date with src/ (nothing is written)
+
+Edit the files in src/, never streamlit_app.py: it is generated. src/app.py is the app itself; every module in
+MODULES is compressed and embedded into its empty `_BUNDLED_MODULES = [` ... `]` list, in the order given, so
+only streamlit_app.py needs uploading to Posit Connect. The app's loader registers each one as a normal module at
+start-up.
+
+For local development you can also run the sources directly, with nothing embedded:
+
+    streamlit run src/app.py
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+APP = SRC / "app.py"
+OUT = ROOT / "streamlit_app.py"
+
+# Load order matters: a module is executed when it is registered, so anything it imports at the top must be
+# listed before it.
+MODULES = [
+    "anv_ref",
+    "rms_preflight",
+    "rms_results",
+    "anv_rms",
+    "anv_layers",
+    "rms_workbook",
+    "rms_pdf",
+    "anv_store",
+    "anv_locations",
+    "anv_geo",
+    "anv_geomap",
+    "rms_results_ui",
+    "anv_ui",
+]
+
+PLACEHOLDER = "_BUNDLED_MODULES = [\n]\n"
+
+
+def _blob(source: str) -> str:
+    return base64.b64encode(zlib.compress(source.encode("utf-8"), 9)).decode("ascii")
+
+
+def build() -> str:
+    app = APP.read_text(encoding="utf-8")
+    if app.count(PLACEHOLDER) != 1:
+        sys.exit(f"build.py: {APP.relative_to(ROOT)} must contain the empty list exactly once:\n{PLACEHOLDER}")
+
+    extra = sorted(p.stem for p in SRC.glob("*.py") if p.stem not in MODULES and p != APP)
+    if extra:
+        sys.exit(f"build.py: modules in src/ that are not in MODULES: {', '.join(extra)}. "
+                 "Add them to MODULES (in load order) or move them out of src/.")
+
+    entries = []
+    for name in MODULES:
+        path = SRC / f"{name}.py"
+        if not path.is_file():
+            sys.exit(f"build.py: missing {path.relative_to(ROOT)}")
+        source = path.read_text(encoding="utf-8")
+        compile(source, f"src/{name}.py", "exec")          # fail here, not at app start-up
+        entries.append(f"    ({name!r}, {_blob(source)!r}),\n")
+
+    return app.replace(PLACEHOLDER, "_BUNDLED_MODULES = [\n" + "".join(entries) + "]\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--check", action="store_true", help="only check that streamlit_app.py is up to date")
+    args = parser.parse_args()
+
+    result = build()
+    current = OUT.read_text(encoding="utf-8") if OUT.exists() else None
+
+    if args.check:
+        if result != current:
+            sys.exit("streamlit_app.py is out of date with src/: run  python build.py")
+        print("streamlit_app.py is up to date.")
+        return
+
+    if result == current:
+        print("streamlit_app.py is already up to date.")
+        return
+    OUT.write_text(result, encoding="utf-8", newline="")
+    print(f"Wrote {OUT.name} ({len(result):,} bytes, {len(MODULES)} modules).")
+
+
+if __name__ == "__main__":
+    main()
