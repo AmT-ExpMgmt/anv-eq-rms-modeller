@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.5 · 15 Dec 2026 17:20 GMT
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.6 · 16 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.5-state-hazard"
-BUILD_LABEL = "v21.5 · 15 Dec 2026 17:20 GMT"
+BUILD_ID = "v21.6-rms-geocode"
+BUILD_LABEL = "v21.6 · 16 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
