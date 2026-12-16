@@ -17,7 +17,32 @@
   geocoded one gets a warning.
 * Quotes saved by v20.2 open normally.
 
+## Geocoding and RMS
+
+By default RMS geocodes every address itself during the geocode + hazard job, so a run gives the same results as a run where
+nothing was sent; the app's geocode and map are a check. Coordinates are only sent for a pin placed by hand, or when the SOV
+supplies latitude / longitude. Those are sent with resolution code 1 (Coordinate), never the address match's code. "Send
+coordinates for all" is still there, but then RMS skips its own geocode for those locations and results can differ.
+
+To see why two runs of the same account differ, compare their results workbooks:
+`python tools/compare_locations.py run_A.xlsx run_B.xlsx --out differences.csv` (distance between the points, geocode
+resolution, soil, liquefaction, landslide and MMI per location).
+
+## Source layout and build
+
+`streamlit_app.py` is **generated**: do not edit it. The code lives in `src/`:
+
+* `src/app.py` - the app (pages, RMS import / analysis / geocode clients, settings, email).
+* `src/<module>.py` - the helper modules (`anv_ref`, `rms_preflight`, `rms_results`, `anv_rms`, `anv_layers`, `rms_workbook`,
+  `rms_pdf`, `anv_store`, `anv_locations`, `anv_geo`, `anv_geomap`, `rms_results_ui`, `anv_ui`).
+
+`python build.py` compresses each module into `streamlit_app.py`, so only that one file needs uploading. Run it after every change
+and commit `src/` and `streamlit_app.py` together; `python build.py --check` fails if they are out of step. A new module must be
+added to `MODULES` in `build.py`, after any module it imports.
+
+To try changes locally without building: `streamlit run src/app.py`.
+
 ## Deploying
-Upload `anv_eq_quote_desk_v20_3.py` and `README.md`, set the entrypoint in `manifest.json` to `anv_eq_quote_desk_v20_3`, and remove the old
-app file (`anv_eq_quote_desk_v20_2.py`) from the bundle. `requirements.txt` is unchanged. Keys come from environment variables on Posit Connect
-(Vars tab): `LI_API_KEY`, `RISKDATA_API_KEY`, `GROUPING_API_KEY`.
+Run `python build.py`, then upload `streamlit_app.py` and `README.md` (the entrypoint in `manifest.json` is `streamlit_app`).
+`requirements.txt` is unchanged. Keys come from environment variables on Posit Connect (Vars tab): `LI_API_KEY`,
+`RISKDATA_API_KEY`, `GROUPING_API_KEY`.
