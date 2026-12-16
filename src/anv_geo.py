@@ -21,7 +21,7 @@ those rows, so it is saved with the quote and survives a restart:
     snapshot / restore                one location's state, for 'Undo' (as many steps back as you like)
     parse_coordinates(text)           "37.78, -122.39", Google "37°47'N 122°23'W", a Google Maps link ...
     nudge_ft(lat, lon, north_ft, east_ft)   small moves
-    skip_prev_geocoded(...)           the RMS "skip previously geocoded" flag that protects the points that were sent
+    skip_prev_geocoded(...)           (no longer used: RMS now always geocodes every location - see app._geo_skip)
 """
 from __future__ import annotations
 
@@ -187,7 +187,7 @@ def status_of(r) -> str:
         return f"{MOVED_LABEL} ({fmt_dist(d)} from the geocoded point)" if d is not None else MOVED_LABEL
     if r.get("SOV"):
         return "From the SOV - sent"
-    return "From the geocoder - sent (RMS will not geocode it)"
+    return "From the geocoder - sent"
 
 
 def counts(rows: list) -> dict:
