@@ -430,6 +430,36 @@ def _impact_tab(state, persp, ept, rp, compact, mode="pct"):
             _chart(_curves_chart({"Quote (standalone)": q}, {"Quote (standalone)": C_GREEN}))
 
 
+SUMMARY_RP = 250                 # the return period the Summary tab always shows (with its marginal impact)
+
+
+def _summary_results(qd, mi, persp, ept, compact, cur, mode) -> None:
+    """Top of the Summary tab: Quote AAL, the quote's 1-in-250 loss and the 1-in-250 marginal impact on the in-force."""
+    k = RP_LIST.index(SUMMARY_RP)
+    q = _ep(qd, persp, ept)
+    cards = [("Quote AAL", _fmt(_stat(qd, persp)[0], compact), f"average annual loss · {persp}", C_BLUE),
+             (f"Quote 1 in {SUMMARY_RP}", _fmt(q[k] if q else None, compact), f"{ept} loss, quote on its own · {persp}",
+              C_ORANGE)]
+    p = g = None
+    if mi:
+        p, g = _ep(mi["portfolio"], persp, ept), _ep(mi["grouped"], persp, ept)
+    if p and g:
+        m = g[k] - p[k]
+        pct = _pct(m / p[k], 1, True) if p[k] else None
+        sgn_cls = "pos" if m > 0 else "neg" if m < 0 else ""
+        if mode == "pct":
+            val, sub_ = (pct or "n/a"), f"{cur} {_fmt(m, compact)} added to the in-force 1-in-{SUMMARY_RP} {ept} loss"
+        else:
+            val = _fmt(m, compact)
+            sub_ = f"{pct} of the in-force 1-in-{SUMMARY_RP} {ept} loss" if pct else "in-force loss is zero at 1 in 250"
+        cards.append((f"1 in {SUMMARY_RP} impact", f'<span class="{sgn_cls}">{val}</span>', sub_,
+                      C_RED if m > 0 else C_GREEN))
+    else:
+        cards.append((f"1 in {SUMMARY_RP} impact", "&ndash;", "marginal impact was not calculated for this run", "#8A94A6"))
+    _md(_sec("Results", f"{persp} · {ept} · {cur}"))
+    _md(_kpis(cards))
+
+
 def _exposure_tab(bundle, compact):
     locs = bundle.get("locations") or []
     if not locs:
@@ -611,6 +641,9 @@ def summarize(state) -> dict:
         if p and g and p[k]:
             out["mi_amt"] = g[k] - p[k]
             out["mi_pct"] = (g[k] - p[k]) / p[k]
+    q = _ep(qd, "GR", "OEP")
+    if q:
+        out["q_rp"] = q[RP_LIST.index(TARGET_RP)]
     return out
 
 
@@ -709,6 +742,7 @@ def render_results(state, edm_name="", saved_note="", ns=""):
 
     tabs = st.tabs(["01 Summary", "02 EP", "03 Marginal Impact", "04 Detail", "05 Export"])
     with tabs[0]:
+        _summary_results(qd, mi, persp, ept, compact, cur, mode)
         _exposure_tab(bundle, compact)
     with tabs[1]:
         _md(_sec("Exceedance probability", f"{persp} · {cur}"))
@@ -717,7 +751,13 @@ def render_results(state, edm_name="", saved_note="", ns=""):
         if curves:
             _chart(_curves_chart(curves, {"OEP": C_BLUE, "AEP": C_ORANGE}))
             rows = [[f"1 in {RP_LIST[j]:,}", _fmt(oep[j] if oep else None, compact), _fmt(aep[j] if aep else None, compact)] for j in range(len(RP_LIST))]
-            _md(_table(["Return period", "OEP", "AEP"], rows, ["l", "r", "r"], ["hl" if RP_LIST[j] == rp else "" for j in range(len(RP_LIST))]))
+            cls = ["hl" if RP_LIST[j] == rp else "" for j in range(len(RP_LIST))]
+            # AAL is the mean of the annual loss: one number, the same whichever EP type is shown
+            aal, sd, _cv = _stat(qd, persp)
+            rows.append([("AAL (pure premium)", "b", ""), (_fmt(aal, compact), "b", ""), (_fmt(aal, compact), "b", "")])
+            rows.append(["Std dev", _fmt(sd, compact), _fmt(sd, compact)])
+            cls += ["", ""]
+            _md(_table(["Return period", "OEP", "AEP"], rows, ["l", "r", "r"], cls))
         else:
             st.info("No EP curve returned.")
     with tabs[2]:
@@ -733,6 +773,27 @@ def render_results(state, edm_name="", saved_note="", ns=""):
 
 # ---------------------------------------------------------------------------
 # pulling results from RMS (the button, the grouping job and its automatic polling)
+GROUPING_TYPICAL_S = 300          # a grouping job usually takes a few minutes: the estimate fills over about 5 minutes
+
+
+def _grouping_bar(g: dict) -> None:
+    """Loading bar for the Grouping / Portfolio Impact job. Uses the percentage RMS reports when it gives one; otherwise an
+    estimate from the time elapsed, which never reaches 100 % until the results are actually read."""
+    import time as _t
+    elapsed = max(0.0, _t.time() - float(g.get("started") or _t.time()))
+    mins, secs = divmod(int(elapsed), 60)
+    took = f"{mins} min {secs:02d} s" if mins else f"{secs} s"
+    status = str(g.get("status") or "")
+    if g.get("group_id") or status in ("FINISHED", "READING RESULTS"):
+        frac, label = 0.97, f"Portfolio impact: reading the grouped results ({took})"
+    elif g.get("progress") is not None:
+        frac = float(g["progress"]) / 100.0
+        label = f"Portfolio impact: grouping {g['progress']:.0f}% ({status.lower() or 'running'}, {took})"
+    else:
+        frac = 0.05 if status in ("QUEUED", "PENDING", "SUBMITTED") else min(0.9, 0.1 + 0.8 * elapsed / GROUPING_TYPICAL_S)
+        label = f"Portfolio impact: grouping {status.lower() or 'running'} - about {frac:.0%} (estimated), {took}"
+    st.progress(max(0.0, min(1.0, frac)), text=label)
+
 # ---------------------------------------------------------------------------
 def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", grouping_rg_id="", inforce_id="",
                       verify=True, account_key="", loc_df=None, job=None, pstate=None, auto=False,
@@ -862,6 +923,7 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
                     on_done(s)
                 st.rerun(scope="app")
             g = s["group"]
+            _grouping_bar(g)
             if g["status"] == "READING RESULTS":
                 st.info(f"RMS has finished the grouping (analysis {g.get('group_id')}) and is making its curves available - "
                         f"trying again every 10 s (try {g.get('read_tries', 0)} of 18).")

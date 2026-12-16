@@ -1076,20 +1076,26 @@ def _fema_zone(j) -> str:
 def hazard_lookups(http: Http, c: Creds, row: list) -> dict:
     """LH_AddHazardsForRowRange for ONE row (37-col list). -> {hazard header: value}."""
     out = {h: None for h in HAZARD_HEADERS}
-    country = _cstr(row[21])
-    if not country or country.upper() not in ("US", "UNITED STATES"):
+    # Every location in this app is US. A blank country (RMS did not fill it, e.g. its geocode was skipped because
+    # coordinates were sent) still gets its hazard looked up; only a location RMS says is outside the US is skipped.
+    country = _cstr(row[21]).strip()
+    if country and country.upper() not in ("US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA"):
+        return out
+    lat, lon = row[30], row[31]
+    if lat is None or lon is None or str(lat).strip() == "" or str(lon).strip() == "":
+        for h in HAZARD_HEADERS:
+            out[h] = "No coordinates"
         return out
     a1raw = _cstr(row[23]).strip()
     code = STATE_NAME_TO_CODE.get(proper_case(a1raw), "")
     if not code and len(a1raw) == 2 and a1raw.upper() in STATE_CODE_TO_NAME:
         code = a1raw.upper()
-    lat, lon = row[30], row[31]
-    if not code or lat is None or lon is None or str(lat).strip() == "" or str(lon).strip() == "":
-        return out
     base = f"https://{c.host}/li"
     key = c.hazard_key
     addr = {"countryScheme": "ISO2A", "countryCode": "US", "latitude": lat, "longitude": lon,
-            "admin1Code": code, "countryRmsCode": "US", "rmsGeoModelResolutionCode": 1}
+            "countryRmsCode": "US", "rmsGeoModelResolutionCode": 1}
+    if code:
+        addr["admin1Code"] = code
 
     def post(path, body):
         r = http.post(f"{base}/{path}/latest", key, json.dumps(body))
@@ -1134,7 +1140,7 @@ def hazard_lookups(http: Http, c: Creds, row: list) -> dict:
     out["floodScore100yr"] = _result_val(j, "score100yr")
     out["floodScore250yr"] = _result_val(j, "score250yr")
     out["floodScore500yr"] = _result_val(j, "score500yr")
-    gb = {"countryScheme": "ISO2A", "countryCode": "US", "admin1Code": code,
+    gb = {"countryScheme": "ISO2A", "countryCode": "US", **({"admin1Code": code} if code else {}),
           "cityName": _cstr(row[26]).replace('"', "'"), "postalCode": _cstr(row[28]).replace('"', "'"),
           "streetAddress": _cstr(row[29]).replace('"', "'")}
     j = post("geocode", gb)
@@ -1348,6 +1354,21 @@ def poll_grouping_job(http: Http, c: Creds, job_url: str):
         if isinstance(p, dict) and "status" in p:
             st = str(p["status"]).upper()
     return st, r.text
+
+
+def job_progress(resp_text: str):
+    """The percentage a job reply reports, if it has one (0-100), else None. Platform jobs usually carry 'progress'."""
+    p = _json(resp_text)
+    if not isinstance(p, dict):
+        return None
+    for src in (p, gobj(p, "details")):
+        if not isinstance(src, dict):
+            continue
+        for k in ("progress", "percentComplete", "percentageComplete", "percentage"):
+            n = to_num(src.get(k))
+            if n is not None:
+                return max(0.0, min(100.0, float(n)))
+    return None
 
 
 def extract_grouped_analysis_id(resp_text: str, exclude1: str, exclude2: str) -> str:
@@ -1655,6 +1676,10 @@ def advance_grouping(http: Http, c: Creds, state: dict, log: Log = _noop) -> dic
         return _read_group(http, c, state, g["group_id"], log)
     st, text = poll_grouping_job(http, c, g["job_url"])
     g["status"], g["last_resp"] = st, text
+    g.setdefault("started", time.time())
+    pct = job_progress(text)
+    if pct is not None:
+        g["progress"] = pct
     log(f"Grouping status: {st}")
     if st == "FINISHED":
         gid = extract_grouped_analysis_id(text, g["portfolio_id"], g["quote_id"])

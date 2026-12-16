@@ -17,6 +17,17 @@
   geocoded one gets a warning.
 * Quotes saved by v20.2 open normally.
 
+## Geocoding and RMS
+
+By default RMS geocodes every address itself during the geocode + hazard job, so a run gives the same results as a run where
+nothing was sent; the app's geocode and map are a check. Coordinates are only sent for a pin placed by hand, or when the SOV
+supplies latitude / longitude. Those are sent with resolution code 1 (Coordinate), never the address match's code. "Send
+coordinates for all" is still there, but then RMS skips its own geocode for those locations and results can differ.
+
+To see why two runs of the same account differ, compare their results workbooks:
+`python tools/compare_locations.py run_A.xlsx run_B.xlsx --out differences.csv` (distance between the points, geocode
+resolution, soil, liquefaction, landslide and MMI per location).
+
 ## Source layout and build
 
 `streamlit_app.py` is **generated**: do not edit it. The code lives in `src/`:

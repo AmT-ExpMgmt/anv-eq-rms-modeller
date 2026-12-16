@@ -1186,13 +1186,18 @@ def geocode_and_build(api, account, locations_df):
         else:
             geocode_fields["Resolution Type"] = f"ERROR: HTTP {status} - {error}"
 
-        # Preserve supplied SOV coordinates instead of silently overwriting them with an address centroid.
+        # Preserve supplied SOV coordinates instead of silently overwriting them with an address centroid. They are a
+        # point, so they go to RMS as resolution 1 (Coordinate) - never with the address match's code, which could say
+        # "postcode" for an exact point (or be blank when the address did not geocode).
+        sov = False
         try:
             _src_lat = float(str(loc_dict.get("LATITUDE", "")).strip())
             _src_lon = float(str(loc_dict.get("LONGITUDE", "")).strip())
             if -90 <= _src_lat <= 90 and -180 <= _src_lon <= 180 and (_src_lat != 0 or _src_lon != 0):
                 geocode_fields["Latitude"], geocode_fields["Longitude"] = _src_lat, _src_lon
-                geocode_fields["Resolution Type"] = "Source coordinates (SOV)"
+                geocode_fields["Resolution Code"] = 1
+                geocode_fields["Resolution Type"] = "Coordinate (from the SOV)"
+                sov = True
         except (ValueError, TypeError):
             pass
 
@@ -1205,6 +1210,9 @@ def geocode_and_build(api, account, locations_df):
             "State (resolved)": geocode_fields["State Helper"],
             "County (resolved)": geocode_fields["County Helper"],
             "CRESTA": geocode_fields["Cresta Zone Helper"],
+            # Only deliberate points (SOV coordinates, or a pin placed by hand later) are sent to RMS. A point that came from
+            # the address geocode here is left out, so RMS geocodes the address itself - the same as a run with nothing sent.
+            "SOV": sov, "Include": sov,
         })
 
         loc_rows.append(build_loc_row(account, loc_dict, len(loc_rows) + 1, geocode_fields))
@@ -2017,7 +2025,7 @@ def _blank_draft() -> dict:
                     "Expiry Date": (date.today() + timedelta(days=365)).isoformat(),
                     "Share %": 100.0, "Premium": 0, "Policy Limit": 0, "Attachment": 0, "Min Ded": 0, "Max Ded": 0},
         "extra_layers": [],
-        "eqsl_mode": "By location",
+        "eqsl_mode": "Exclude all",                 # EQSL is off unless chosen (or the locations loaded say Y)
         "uw_notes": "",
         "locations": [LOCATION_INPUT_DEFAULTS.copy()],
     }
@@ -2912,6 +2920,8 @@ def _library_view():
                 "Account": r["account_key"] or "(unnamed)", "Layer": r["layer"] or "", "UW": s.get("uw") or "",
                 "Locations": s.get("locations") or None, "TIV": _cmp(s.get("tiv"), cur),
                 "Quote AAL": _cmp(s.get("aal"), cur),
+                f"Quote 1 in {s.get('rp', 250)}": _cmp(s.get("q_rp"), cur),
+                f"Impact 1 in {s.get('rp', 250)}": _cmp(s.get("mi_amt"), cur),
                 f"Marginal impact (1 in {s.get('rp', 250)})": f"{mi * 100:+.3f}%" if isinstance(mi, (int, float)) else "-",
                 "Status": r["status"] if (r["status"] != "Complete" or r.get("has_results")) else "Results missing",
                 "Saved": {"shared": "Shared folder", "local": "This server only", "none": "Not backed up"}.get(
@@ -3001,6 +3011,11 @@ def _load_rms_locations(exposure_id: str, account_key: str):
 
 def _set_locations(df, notice: str = "") -> None:
     ss["draft"]["locations"] = _L.value_check(df).to_dict("records") if len(df) else [LOCATION_INPUT_DEFAULTS.copy()]
+    # EQSL defaults to off, but locations that arrive with EQSL = Y (from RMS or the SOV) keep it: switch to per-location.
+    if any(str(r.get("EQSL Y/N", "")).strip().upper() == "Y" for r in ss["draft"]["locations"]):
+        ss["draft"]["eqsl_mode"] = "By location"
+        for k in [k for k in ss.keys() if str(k).startswith("eqsl_mode_")]:
+            ss.pop(k, None)
     ss["loc_ver"] = ss.get("loc_ver", 0) + 1
     ss["imp_ctr"] = ss.get("imp_ctr", 0) + 1
     if notice:
@@ -3375,6 +3390,7 @@ def _step_quote():
                 for k in GEO_STATE_KEYS:
                     ss.pop(k, None)
                 preview_rows = _geo.ensure_rows(preview_rows)
+                loc_df = _geo.apply_to_loc(loc_df, preview_rows)        # blank the coordinates that are not sent
                 ss["acc_df"], ss["loc_df"], ss["preview_rows"] = acc_df, loc_df, preview_rows
                 ss["geo_failed"], ss["geo_coarse"] = geocode_quality(preview_rows)
                 ss["geo_ok"] = (ok_count, total_count)
@@ -3633,8 +3649,8 @@ def _step_geocode():
     if _kpis:
         st.markdown(_kpis([
             ("Locations", f"{cnt['total']:,}", "with a street address", NAVY),
-            ("Coordinates sent", f"{cnt['sent']:,} / {cnt['total']:,}", "go into the LOC file", "#2E7D5B" if cnt["sent"] == cnt["total"] else GOLD),
-            ("RMS will geocode", f"{cnt['rms_geocodes']:,}", "sent without coordinates", GOLD if cnt["rms_geocodes"] else "#2E7D5B"),
+            ("Coordinates sent", f"{cnt['sent']:,} / {cnt['total']:,}", "hand-placed or from the SOV", TEAL if cnt["sent"] else "#8A94A6"),
+            ("RMS will geocode", f"{cnt['rms_geocodes']:,}", "sent without coordinates", "#2E7D5B"),
             ("Placed by hand", f"{cnt['moved']:,}", "pin moved on the map", TEAL if cnt["moved"] else "#8A94A6"),
             ("Total TIV", _kfmt(tiv, True), "building + contents + BI", "#8A94A6")]), unsafe_allow_html=True)
     alerts = st.container()                                            # fixed slot: see the note above
@@ -3655,13 +3671,14 @@ def _step_geocode():
     _sec("Coordinates")
     b1, b2, b3 = st.columns([2.2, 2.6, 4])
     b1.button("Send coordinates for all", key="geo_inc_all", width="stretch", on_click=_geo_all, args=(True,),
-              type="primary" if cnt["excluded"] else "secondary",
-              help="Put the geocoded latitude / longitude of every location into the LOC file.")
+              help="Put the latitude / longitude shown here for every location into the LOC file. RMS then skips its own "
+                   "geocode for them, so results can differ from a normal RMS run.")
     b2.button("Let RMS geocode all (send none)", key="geo_exc_all", width="stretch", on_click=_geo_all, args=(False,),
               help="Leave latitude, longitude and the match code blank for every location, so RMS geocodes them itself during "
-                   "the geocode + hazard step.")
-    b3.caption("Sending coordinates keeps the address match found here. Leaving them out lets RMS geocode the location itself. "
-               "Choose per location in the table, or on the right of the map.")
+                   "the geocode + hazard step (the default).")
+    b3.caption("By default RMS geocodes every address itself, so results match a normal RMS run; the map here is a check. "
+               "Only a pin you place by hand, or coordinates from the SOV, are sent. Choose per location in the table, "
+               "or on the right of the map.")
 
     if n:
         ss.setdefault("geo_step", 10)
@@ -4969,6 +4986,8 @@ def _email_summary(state: dict, edm_name: str) -> list:
     res = []
     if sm.get("aal") is not None:
         res.append(("Quote AAL (gross)", _money(cur, sm["aal"])))
+    if sm.get("q_rp") is not None:
+        res.append((f"Quote 1 in {rp:,} OEP (gross)", _money(cur, sm["q_rp"])))
     if sm.get("mi_amt") is not None:
         pct = f"  ({sm['mi_pct'] * 100:+.1f}% of the in-force loss)" if sm.get("mi_pct") is not None else ""
         res.append((f"Marginal impact, 1 in {rp:,} OEP (gross)", _money(cur, sm["mi_amt"]) + pct))

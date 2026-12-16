@@ -7,7 +7,11 @@ those rows, so it is saved with the quote and survives a restart:
 
     Latitude / Longitude   the working coordinates (the geocoder's, or the ones placed by hand)
     Orig Latitude / Orig Longitude   what the geocoder returned (so a moved point can be put back)
-    Include   True = these coordinates go into the LOC file; False = left blank, RMS geocodes the location itself
+    Include   True = these coordinates go into the LOC file; False = left blank, RMS geocodes the location itself.
+              A new geocode sends only deliberate points (SOV coordinates, pins placed by hand): an address point from the
+              geocoder here is left out, so RMS geocodes it exactly as in a run with nothing sent. Quotes saved before
+              this change keep the choice they were saved with.
+    SOV       True = the coordinates came from the SOV (sent as resolution 1, Coordinate)
     Moved     True = the point was placed by hand
 
     ensure_rows(rows)                 add the fields above (idempotent; older saved quotes get them too)
@@ -153,6 +157,7 @@ def ensure_rows(rows: list) -> list:
         r.setdefault("Orig Resolution Type", r.get("Resolution Type"))
         r.setdefault("Include", True)
         r.setdefault("Moved", False)
+        r.setdefault("SOV", False)
     return rows
 
 
@@ -180,7 +185,9 @@ def status_of(r) -> str:
     if r.get("Moved"):
         d = moved_ft(r)
         return f"{MOVED_LABEL} ({fmt_dist(d)} from the geocoded point)" if d is not None else MOVED_LABEL
-    return "From the geocoder"
+    if r.get("SOV"):
+        return "From the SOV - sent"
+    return "From the geocoder - sent (RMS will not geocode it)"
 
 
 def counts(rows: list) -> dict:
@@ -235,6 +242,7 @@ def reset_point(rows: list, i: int) -> None:
     r["Latitude"], r["Longitude"] = r.get("Orig Latitude"), r.get("Orig Longitude")
     r["Resolution Code"], r["Resolution Type"] = r.get("Orig Resolution Code"), r.get("Orig Resolution Type")
     r["Moved"] = False
+    r["Include"] = bool(r.get("SOV"))                 # back to the default: RMS geocodes the address unless the SOV gave a point
 
 
 def snapshot(r: dict) -> dict:
