@@ -773,6 +773,7 @@ def render_results(state, edm_name="", saved_note="", ns=""):
 
 # ---------------------------------------------------------------------------
 # pulling results from RMS (the button, the grouping job and its automatic polling)
+PROGRESS_MARKUP = None            # set by the app: its seismic loading bar, markup(pct, label) -> HTML
 GROUPING_TYPICAL_S = 300          # a grouping job usually takes a few minutes: the estimate fills over about 5 minutes
 
 
@@ -784,17 +785,63 @@ def _grouping_bar(g: dict) -> None:
     mins, secs = divmod(int(elapsed), 60)
     took = f"{mins} min {secs:02d} s" if mins else f"{secs} s"
     status = str(g.get("status") or "")
+    import math as _m
     if g.get("group_id") or status in ("FINISHED", "READING RESULTS"):
-        frac, label = 0.97, f"Portfolio impact: reading the grouped results ({took})"
+        frac, label = 0.97, f"Portfolio impact - reading the results ({took})"
     elif g.get("progress") is not None:
         frac = float(g["progress"]) / 100.0
-        label = f"Portfolio impact: grouping {g['progress']:.0f}% ({status.lower() or 'running'}, {took})"
+        label = f"Portfolio impact - grouping ({status.lower() or 'running'}, {took})"
     else:
-        frac = 0.05 if status in ("QUEUED", "PENDING", "SUBMITTED") else min(0.9, 0.1 + 0.8 * elapsed / GROUPING_TYPICAL_S)
-        label = f"Portfolio impact: grouping {status.lower() or 'running'} - about {frac:.0%} (estimated), {took}"
-    st.progress(max(0.0, min(1.0, frac)), text=label)
+        # no figure from RMS: ease toward 95 % over a typical job length - it slows down rather than stopping or finishing early
+        frac = 0.03 if status in ("QUEUED", "PENDING", "SUBMITTED") else \
+            0.05 + 0.90 * (1.0 - _m.exp(-elapsed / (GROUPING_TYPICAL_S / 2.0)))
+        label = f"Portfolio impact - grouping, estimated ({status.lower() or 'running'}, {took})"
+    frac = max(float(g.get("bar_last") or 0.0), max(0.0, min(1.0, frac)))       # never moves backwards
+    g["bar_last"] = frac
+    if PROGRESS_MARKUP is not None:
+        st.markdown(PROGRESS_MARKUP(frac * 100, label), unsafe_allow_html=True)
+    else:
+        st.progress(frac, text=label)
 
 # ---------------------------------------------------------------------------
+MOVED_WARN_FT = 150.0
+
+
+def moved_points(locs: list, loc_df, tol_ft: float = MOVED_WARN_FT) -> list:
+    """Locations whose coordinates were sent in the LOC file but that RMS stored more than tol_ft away.
+    -> [(LOCNUM, street, sent (lat, lon), RMS (lat, lon), feet apart)]."""
+    import math
+    if not locs or not isinstance(loc_df, pd.DataFrame) or loc_df.empty or \
+            not {"LOCNUM", "LATITUDE", "LONGITUDE"} <= set(loc_df.columns):
+        return []
+    by_num = {_norm_locnum(d.get("LocID")): d for d in locs}
+    out = []
+    for _, r in loc_df.iterrows():
+        sl, so = to_num(r.get("LATITUDE")), to_num(r.get("LONGITUDE"))
+        d = by_num.get(_norm_locnum(r.get("LOCNUM")))
+        if sl is None or so is None or d is None:
+            continue
+        rl, ro = to_num(d.get("Latitude")), to_num(d.get("Longitude"))
+        if rl is None or ro is None:
+            continue
+        p1, p2 = math.radians(sl), math.radians(rl)
+        h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(ro - so) / 2) ** 2
+        ft = 2 * 6_371_008.8 * math.asin(min(1.0, math.sqrt(h))) * 3.280839895
+        if ft > tol_ft:
+            out.append((r.get("LOCNUM"), str(r.get("STREETNAME") or d.get("Street Address") or ""), (sl, so), (rl, ro), ft))
+    return out
+
+
+def _sent_point_check(state, loc_df) -> None:
+    """After a pull: say if RMS's geocode moved any point that was sent (RMS geocodes every location)."""
+    moved = moved_points((state.get("bundle") or {}).get("locations") or [], loc_df)
+    if moved:
+        st.warning(f"RMS stored {len(moved)} location(s) more than {MOVED_WARN_FT:,.0f} ft from the coordinates that were "
+                   "sent, so these results use RMS's points: "
+                   + "; ".join(f"loc {n} ({street[:28]}) {ft:,.0f} ft" for n, street, _a, _b, ft in moved[:8])
+                   + (" ..." if len(moved) > 8 else ""))
+
+
 def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", grouping_rg_id="", inforce_id="",
                       verify=True, account_key="", loc_df=None, job=None, pstate=None, auto=False,
                       expanded=True, on_done=None, inforce_desc="", quote_hint="", ns="", show_options=True,
@@ -904,6 +951,8 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
     state = ss_.get(SK)
     if not state:
         return
+    if state["stage"] == "done":
+        _sent_point_check(state, loc_df)
     if state["stage"] == "grouping":
         if st.button("Stop watching this grouping job", key=f"res_stop{ns}"):
             ss_.pop(SK, None)

@@ -85,11 +85,9 @@ def check_layers(defs: list) -> list:
         out.append(f"At most {MAX_LAYERS} layers are supported.")
     names = [d["name"].lower() for d in defs]
     keys = [d["key"].lower() for d in defs]
-    for d in defs[1:]:
+    for d in defs:                                     # every layer must have a name (it becomes POLICYNUM in RMS)
         if not d["name"]:
-            out.append(f"Layer {d['idx'] + 1} has no name.")
-    if len(defs) > 1 and not defs[0]["name"]:
-        out.append("The first layer needs a layer name when there is more than one layer.")
+            out.append(f"Layer {d['idx'] + 1} needs a layer name (e.g. 25M).")
     if len(set(n for n in names if n)) != len([n for n in names if n]):
         out.append("Two layers have the same name.")
     if len(set(k for k in keys if k)) != len([k for k in keys if k]):

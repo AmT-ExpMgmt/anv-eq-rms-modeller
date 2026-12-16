@@ -83,7 +83,7 @@ FIELDS = [
 FIELD_KEYS = [f[0] for f in FIELDS]
 FIELD_LABEL = {f[0]: f[1] for f in FIELDS}
 FIELD_GROUP = {f[0]: f[2] for f in FIELDS}
-_SYN = {f[0]: f[3] for f in FIELDS}
+_SYN = {f[0]: f[3] + [f[1].lower(), f[0].lower()] for f in FIELDS}      # the field's own label / key match too
 # column order used when a pasted block has no header row
 POSITIONAL_ORDER = ["STREETNAME", "CITY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
                     "Occupancy", "Year Built (YYYY)", "Number of Stories"]
@@ -93,25 +93,73 @@ VALUE_COLS = ["Current Replacement Cost", "Required Min $/sf", "Min $/sf Flag", 
 
 
 def norm_header(h) -> str:
-    s = re.sub(r"[^a-z0-9]+", " ", str(h if h is not None else "").lower()).strip()
+    s = re.sub(r"[^a-z0-9]+", " ", _split_camel(h).lower()).strip()
     return re.sub(r"\s+", " ", s)
 
 
 # --------------------------------------------------------------------------------------------------------------------
 # column suggestions
 # --------------------------------------------------------------------------------------------------------------------
+# abbreviations seen in SOV headers -> the word the synonyms use (applied to the header and the synonyms alike)
+_ABBR = {"bldg": "building", "bldgs": "buildings", "blding": "building", "bld": "building", "no": "number",
+         "num": "number", "nbr": "number", "nr": "number", "yr": "year", "yrs": "year", "addr": "address",
+         "add": "address", "desc": "description", "descr": "description", "cnty": "county", "cty": "city",
+         "postcode": "postal code", "zipcode": "zip code", "val": "value", "vals": "values", "amt": "amount",
+         "ded": "deductible", "deduct": "deductible", "ddct": "deductible", "lim": "limit", "occ": "occupancy",
+         "const": "construction", "constr": "construction", "cons": "construction", "sq": "square", "ft": "feet",
+         "storey": "stories", "storeys": "stories", "floors": "stories", "lat": "latitude", "lon": "longitude",
+         "lng": "longitude", "long": "longitude"}
+# words that only say "this is about the location": 'Loc City', 'Risk Address', 'Property Zip' -> city, address, zip
+_FILLER_PREFIX = ("location", "loc", "risk", "property", "prop", "site", "insured", "premises")
+FUZZY_MIN = 0.86            # similarity (0-1) of the squashed header to a synonym for a weak suggestion (typos)
+
+
+def _split_camel(h) -> str:
+    """'StreetName' -> 'Street Name', 'YearBuilt' -> 'Year Built', 'BIValue' -> 'BI Value' (before lower-casing)."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", str(h if h is not None else ""))
+
+
+def _canon(text_norm: str) -> str:
+    return " ".join(_ABBR.get(w, w) for w in text_norm.split())
+
+
+def _variants(header_norm: str) -> list:
+    """The header as written, with abbreviations expanded, and without a 'location / risk / property' prefix."""
+    out = [header_norm, _canon(header_norm)]
+    for v in list(out):
+        w = v.split()
+        if len(w) >= 2 and w[0] in _FILLER_PREFIX:
+            out.append(" ".join(w[1:]))
+    return list(dict.fromkeys(x for x in out if x))
+
+
 def _score(header_norm: str, synonyms: list) -> int:
+    """How well a (normalised) header matches one field's synonyms. 100 exact, 98 same letters ignoring spaces
+    ('streetname' = 'street name'), 95/93 after expanding abbreviations / dropping a 'location' prefix, 60+ all the
+    synonym's words present, 40 header words within a synonym, 50 a near miss (typo)."""
     if not header_norm:
         return 0
+    from difflib import SequenceMatcher
     best = 0
+    hv = _variants(header_norm)
     for syn in synonyms:
         if header_norm == syn:
             return 100
-        hw, sw = set(header_norm.split()), set(syn.split())
-        if len(sw) >= 2 and sw <= hw:
-            best = max(best, 60 + len(sw))
-        elif len(hw) >= 2 and hw <= sw:
-            best = max(best, 40)
+        sc = _canon(syn)
+        for i, h in enumerate(hv):
+            squash_h = h.replace(" ", "")
+            if squash_h == syn.replace(" ", ""):
+                best = max(best, 98 if i == 0 else 93)
+            elif h == sc or squash_h == sc.replace(" ", ""):
+                best = max(best, 95 if i <= 1 else 93)
+            hw, sw = set(h.split()), set(sc.split())
+            if len(sw) >= 2 and sw <= hw:
+                best = max(best, 60 + len(sw))
+            elif len(hw) >= 2 and hw <= sw:
+                best = max(best, 40)
+            if best < 50 and len(squash_h) >= 5 and \
+                    SequenceMatcher(None, squash_h, sc.replace(" ", "")).ratio() >= FUZZY_MIN:
+                best = 50
     return best
 
 

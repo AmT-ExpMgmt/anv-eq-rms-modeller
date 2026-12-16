@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.6 · 16 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.7 · 16 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.6-rms-geocode"
-BUILD_LABEL = "v21.6 · 16 Dec 2026"
+BUILD_ID = "v21.7-always-geocode"
+BUILD_LABEL = "v21.7 · 16 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -1024,6 +1024,10 @@ def safe_year(v):
     return f"1/1/{year}" if year else "1/1/9999"
 
 
+DEFAULT_LOB = "ANV_PacificPoint"          # line of business when none is typed
+CEDANT_ID, CEDANT_NAME = "1", "AmTrust"   # every account's cedant - not an input (same as anv_layers.DEFAULT_CEDANT)
+
+
 def build_acc_row(account):
     """Builds one ACC row dict, ported field-by-field from the live ACC sheet formulas (ACC!A2:AC2).
     BLANDEDCUR is intentionally left blank - the source ACC!Y2 formula contains a broken #REF!."""
@@ -1035,7 +1039,8 @@ def build_acc_row(account):
     row["ACCNTSTAT"] = "QUOTE" if account_key else ""
     row["UWRITRNAME"] = account.get("Underwriter Initials", "")
     row["POLICYNUM"] = account.get("Layer Name", "")
-    row["LOBNAME"] = account.get("Line of Business", "")
+    row["LOBNAME"] = str(account.get("Line of Business") or "").strip() or DEFAULT_LOB
+    row["CEDANTID"], row["CEDANTNAME"] = (CEDANT_ID, CEDANT_NAME) if account_key else ("", "")
     row["INCEPTDATE"] = account.get("Inception Date")
     row["EXPIREDATE"] = account.get("Expiry Date")
     row["UNDCOVAMT"] = safe_num(account.get("Attachment"))
@@ -1593,6 +1598,11 @@ def _seismic_markup(pct=None, label="Processing"):
             f'aria-hidden="true"><path class="pp-wave-ink" d="{_WAVE_PATH}"/></svg></div></div></div>')
 
 
+if render_pull_panel is not None:                   # the results step's grouping job uses the same seismic bar
+    import rms_results_ui as _rui
+    _rui.PROGRESS_MARKUP = _seismic_markup
+
+
 @contextmanager
 def _seismic_spinner(message):
     slot = st.empty()
@@ -2020,7 +2030,7 @@ def _qp_id(value: str = "") -> None:
 
 def _blank_draft() -> dict:
     return {
-        "account": {"Account Key": "", "Layer Name": "", "Underwriter Initials": "", "Line of Business": "",
+        "account": {"Account Key": "", "Layer Name": "", "Underwriter Initials": "", "Line of Business": DEFAULT_LOB,
                     "Inception Date": date.today().isoformat(),
                     "Expiry Date": (date.today() + timedelta(days=365)).isoformat(),
                     "Share %": 100.0, "Premium": 0, "Policy Limit": 0, "Attachment": 0, "Min Ded": 0, "Max Ded": 0},
@@ -2356,7 +2366,7 @@ CFG_DEFAULTS = {
     "geohaz_engine_type": CONFIRMED_DEFAULTS["geohaz_engine_type"],
     "geohaz_engine_version": CONFIRMED_DEFAULTS["geohaz_engine_version"],
     "hazard_layer_name": CONFIRMED_DEFAULTS["hazard_layer_name"],
-    "skip_prev_geocoded": True,
+    "skip_prev_geocoded": False,                # RMS always geocodes (see _geo_skip)
 }
 if "cfg" not in ss:
     ss["cfg"] = dict(CFG_DEFAULTS)
@@ -2516,10 +2526,9 @@ def _settings_view() -> None:
             k_ = _wval("hazard_layer_name", CFG_DEFAULTS["hazard_layer_name"])
             st.text_input("Hazard layer", key=k_)
             cfg["hazard_layer_name"] = ss[k_].strip() or CFG_DEFAULTS["hazard_layer_name"]
-            k_ = _wval("skip_prev_geocoded", True)
-            st.checkbox("Skip re-geocoding in RMS (locations already have coordinates)", key=k_,
-                        help="Only the geocode step is skipped. The hazard step always runs.")
-            cfg["skip_prev_geocoded"] = bool(ss[k_])
+            cfg["skip_prev_geocoded"] = False
+            st.caption("RMS always geocodes every location and always runs the hazard step, so a run with coordinates "
+                       "gives the same results as one where RMS geocodes the addresses.")
     with t_help:
         st.markdown("Save the keys once so nobody has to paste them. On Posit Connect: the content's **Vars** tab (environment "
                     "variables), then reload the app. In Streamlit Cloud: **Manage app > Settings > Secrets**. The names below "
@@ -3212,13 +3221,14 @@ def _step_quote():
     account_key = r1[0].text_input("Account key", value=a["Account Key"], placeholder="ABC123", key=f"q_key_{n}",
                                    help="The account name, e.g. ABC123 - used for the first layer as typed. Other layers become <layer>_ABC123.")
     underwriter = r1[1].text_input("Underwriter", value=a["Underwriter Initials"], placeholder="TR", key=f"q_uw_{n}")
-    lob = r1[2].text_input("Line of business", value=a["Line of Business"], placeholder="ANV_PacificPoint", key=f"q_lob_{n}")
+    lob = r1[2].text_input("Line of business", value=a["Line of Business"] or DEFAULT_LOB, placeholder=DEFAULT_LOB,
+                           key=f"q_lob_{n}", help=f"Defaults to {DEFAULT_LOB}. The cedant is always {CEDANT_NAME}.")
     r2 = st.columns(4)
     inception_date = r2[0].date_input("Inception", value=date.fromisoformat(a["Inception Date"]), format="DD/MM/YYYY",
                                       key=f"q_inc_{n}")
     expiry_date = r2[1].date_input("Expiry", value=date.fromisoformat(a["Expiry Date"]), format="DD/MM/YYYY", key=f"q_exp_{n}",
                                    help="Defaults to one year after today - change it to match the policy.")
-    a["Account Key"], a["Underwriter Initials"], a["Line of Business"] = account_key.strip(), underwriter.strip(), lob.strip()
+    a["Account Key"], a["Underwriter Initials"], a["Line of Business"] = account_key.strip(), underwriter.strip(), lob.strip() or DEFAULT_LOB
     a["Inception Date"], a["Expiry Date"] = inception_date.isoformat(), expiry_date.isoformat()
     _layers_editor(draft, n)
 
@@ -3671,8 +3681,8 @@ def _step_geocode():
     _sec("Coordinates")
     b1, b2, b3 = st.columns([2.2, 2.6, 4])
     b1.button("Send coordinates for all", key="geo_inc_all", width="stretch", on_click=_geo_all, args=(True,),
-              help="Put the latitude / longitude shown here for every location into the LOC file. RMS then skips its own "
-                   "geocode for them, so results can differ from a normal RMS run.")
+              help="Put the latitude / longitude shown here for every location into the LOC file. RMS still runs its own "
+                   "geocode for every location.")
     b2.button("Let RMS geocode all (send none)", key="geo_exc_all", width="stretch", on_click=_geo_all, args=(False,),
               help="Leave latitude, longitude and the match code blank for every location, so RMS geocodes them itself during "
                    "the geocode + hazard step (the default).")
@@ -3884,18 +3894,16 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
     loc_bytes = ss["loc_df"].to_csv(index=False).encode("utf-8")
     rms_api = RmsImportApi(rms_import_host.strip(), rms_import_api_key, verify=rms_import_verify_ssl)
     st.caption("Keep this page open while RMS builds the database - it usually takes a few minutes.")
-    wave_slot = st.empty()
+    wave_slot = st.empty()                                     # the one loading bar: the seismic trace
     wave_slot.markdown(_seismic_markup(1, "Starting import"), unsafe_allow_html=True)
-    bar = st.progress(0.01, text="Starting import")
     _bar_last = [0.01]
 
     def bar_set(frac, text):
-        _bar_last[0] = min(max(frac, 0.0), 1.0)
-        bar.progress(_bar_last[0], text=text)
+        # never moves backwards, and never shows 100 % until RMS has confirmed the import
+        _bar_last[0] = max(_bar_last[0], min(max(frac, 0.0), 1.0))
         wave_slot.markdown(_seismic_markup(_bar_last[0] * 100, text), unsafe_allow_html=True)
 
     def bar_stop(text):
-        bar.progress(_bar_last[0], text=text)
         wave_slot.markdown(_seismic_markup(_bar_last[0] * 100, text), unsafe_allow_html=True)
     box = st.status("Starting import...", expanded=True)
     lines = []
@@ -3930,7 +3938,8 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
                     bar_stop("Could not empty the EDM")
                     return
                 gone = _A.wait_portfolios_gone(http, creds, exposure_id, [p["portfolio_id"] for p in ports], timeout=300,
-                                               tick=lambda s, nleft: bar_set(0.66, f"RMS is deleting - {nleft} left ({s}s)"))
+                                               tick=lambda s, nleft: bar_set(0.66 + 0.03 * _edm_eta(s),
+                                                                             f"RMS is deleting - {nleft} left ({s}s)"))
                 if not gone:
                     log("RMS had not finished deleting after 5 minutes, so nothing was imported.")
                     box.update(label="The EDM was not emptied in time", state="error")
@@ -3982,11 +3991,14 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
         box.update(label="Waiting for the import to finish...")
         bar_set(0.88, "Waiting for RMS to finish the import")
         final, status_url = "UNKNOWN", ""
+        _t0 = time.time()
         for i in range(1, 13):
             time.sleep(5)
             final, status_url, _raw = rms_api.check_job_status_once(job_id, cached_status_url=status_url)
             log(f"Import status {i}/12: {final}")
-            bar_set(0.88 + 0.12 * i / 12, f"Waiting for RMS to finish the import  -  check {i} of 12")
+            _el = time.time() - _t0                             # eases toward 99 %: 100 % only once RMS says it is done
+            bar_set(0.88 + 0.11 * (1.0 - _math.exp(-_el / 25.0)),
+                    f"RMS is importing  -  {final.lower() if final else 'waiting'}, {int(_el)} s")
             ss["rms_import_job"]["status_url"] = status_url
             if final in _IMP_OK or final in _IMP_BAD:
                 break
@@ -4030,8 +4042,11 @@ def _stale_files_warning() -> None:
 
 
 def _geo_skip() -> bool:
-    """The geocode job's 'skip locations that already have coordinates' flag - see anv_geo.skip_prev_geocoded."""
-    return _geo.skip_prev_geocoded(ss.get("preview_rows") or [], bool(skip_prev_geocoded), len(ss.get("geo_failed") or []))
+    """The geocode job's 'skip locations that already have coordinates' flag: always False.
+    Skipping RMS's geocode for locations that send coordinates gave different results from letting RMS geocode, even with
+    the same latitude / longitude, because RMS then never adds its own geography for them. So RMS always geocodes every
+    location; the results step warns if RMS moved a point that was sent (see rms_results_ui)."""
+    return False
 
 
 def _rms_creds():
