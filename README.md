@@ -1,7 +1,13 @@
 
-# ANV EQ Quote Desk (`anv-eq-rms-modeller`) - v20.3
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.7
 
-**App file: `anv_eq_quote_desk_v20_3.py`**. The build number (v20.3) shows top right on every page.
+**App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v21.7 - PacificPoint look
+
+* The app now follows the anvpacificpoint.com style: one navy, slate secondary text, pale blue-grey surfaces, light
+  headings, plain text tabs for the pages and a quiet stepper for the quote steps. Colour is kept for status (ok / check / problem).
+* The theme moved from `config.toml` to `.streamlit/config.toml`, the only place Streamlit reads it. Upload it with the app.
 
 ## New in v20.3 - the Geocode step (step 2)
 
@@ -43,6 +49,7 @@ added to `MODULES` in `build.py`, after any module it imports.
 To try changes locally without building: `streamlit run src/app.py`.
 
 ## Deploying
-Run `python build.py`, then upload `streamlit_app.py` and `README.md` (the entrypoint in `manifest.json` is `streamlit_app`).
+Run `python build.py`, then upload `streamlit_app.py`, `README.md` and `.streamlit/config.toml` (the theme; the entrypoint in
+`manifest.json` is `streamlit_app`).
 `requirements.txt` is unchanged. Keys come from environment variables on Posit Connect (Vars tab): `LI_API_KEY`,
 `RISKDATA_API_KEY`, `GROUPING_API_KEY`.

@@ -15,7 +15,7 @@
   },
   "files": {
     "requirements.txt": {
-      "checksum": "4b5d819c1e6cf508bf77225567e17385"
+      "checksum": "988f6b8200c5b27a37d3bcea0d172bfe"
     },
     ".gitignore": {
       "checksum": "8e152c186294686576d9efd50d5bc7ad"
@@ -24,10 +24,13 @@
       "checksum": "86d3f3a95c324c9479bd8986968f4327"
     },
     "README.md": {
-      "checksum": "29fa0c3160fcc29c4f6333aec57eb39e"
+      "checksum": "ab4ededd005f64168a295978c50dbbd5"
     },
     "streamlit_app.py": {
-      "checksum": "17d4640e52174772c667b0acabb69dae"
+      "checksum": "1572bbfc3758e3ba223eb1e12f038947"
+    },
+    ".streamlit/config.toml": {
+      "checksum": "2b07b556d7b131f122c02f0a51affdbb"
     }
   },
   "environment": {

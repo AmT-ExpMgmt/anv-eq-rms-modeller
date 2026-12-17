@@ -1,0 +1,12 @@
+# Theme (PacificPoint / ANV navy). Streamlit reads this file only from .streamlit/config.toml next to the app,
+# so it must be uploaded with streamlit_app.py.
+[theme]
+base = "light"
+primaryColor = "#00183E"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F6F8FB"
+textColor = "#00183E"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

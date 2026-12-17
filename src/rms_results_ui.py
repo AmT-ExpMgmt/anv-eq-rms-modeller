@@ -34,50 +34,53 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MMI_ORDER = ["Extreme", "Violent", "Severe", "Very Strong", "Strong", "Moderate", "Light", "Weak",
              "Not Felt", "Unknown"]
 PERSP_LABEL = {"GR": "Gross (GR)", "GU": "Ground-up (GU)", "RL": "RL"}
-C_BLUE, C_GREEN, C_ORANGE, C_RED = "#1F3A5F", "#2E7D5B", "#B7791F", "#B23A48"
+C_BLUE, C_GREEN, C_ORANGE, C_RED = "#00183E", "#2E7D5B", "#B7791F", "#B23A48"
 
 _CSS = """
 .rms-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;
- padding:2px 0 14px;margin:2px 0 14px;border-bottom:1px solid rgba(128,128,128,.28)}
-.rms-eyebrow{font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;opacity:.6;font-weight:600}
-.rms-title{font-size:1.65rem;font-weight:650;letter-spacing:-.01em;line-height:1.2;margin-top:2px}
-.rms-meta{font-size:.84rem;opacity:.68;margin-top:4px}
+ padding:2px 0 16px;margin:2px 0 16px;border-bottom:1px solid #E3E9EF}
+.rms-eyebrow{font-size:.85rem;color:#5C6B83}
+.rms-title{font-size:2rem;font-weight:300;letter-spacing:-.02em;line-height:1.2;margin-top:2px;color:#00183E}
+.rms-meta{font-size:.86rem;color:#5C6B83;margin-top:4px}
 .rms-pill{display:inline-block;border:1px solid rgba(128,128,128,.4);border-radius:4px;padding:2px 9px;
  font-size:.72rem;margin:2px 0 2px 6px;letter-spacing:.02em;opacity:.85}
 .rms-pill.ok{border-color:#2E7D5B;color:#2E7D5B;opacity:1;font-weight:600}
 .rms-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
-.rms-chip{border:1px solid rgba(128,128,128,.28);border-radius:6px;padding:6px 12px;font-size:.8rem;line-height:1.4}
-.rms-chip b{font-weight:600;font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;opacity:.65}
+.rms-chip{border:1px solid #E3E9EF;background:#F6F8FB;border-radius:4px;padding:6px 12px;font-size:.82rem;line-height:1.4}
+.rms-chip b{font-weight:500;color:#5C6B83}
 .rms-chip.good{border-left:3px solid #2E7D5B}
 .rms-chip.bad{border-left:3px solid #B23A48}
 .rms-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:6px 0 14px}
-.rms-kpi{border:1px solid rgba(128,128,128,.25);border-top:3px solid #1F3A5F;border-radius:6px;padding:12px 16px}
-.rms-kpi .k{font-size:.68rem;text-transform:uppercase;letter-spacing:.1em;opacity:.65;font-weight:600}
-.rms-kpi .v{font-size:1.55rem;font-weight:650;line-height:1.25;margin:3px 0;font-variant-numeric:tabular-nums}
-.rms-kpi .s{font-size:.78rem;opacity:.7}
+.rms-kpi{background:#fff;border:1px solid #E3E9EF;border-radius:8px;padding:14px 16px}
+.rms-kpi .k{display:flex;align-items:center;gap:7px;font-size:.84rem;color:#5C6B83}
+.rms-kpi .k i{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+.rms-kpi .v{font-size:1.75rem;font-weight:300;letter-spacing:-.02em;line-height:1.25;margin:4px 0 2px;color:#00183E;font-variant-numeric:tabular-nums}
+.rms-kpi .s{font-size:.8rem;color:#5C6B83}
 .rms-kpis.big{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin:8px 0 10px}
 .rms-kpis.big .rms-kpi{padding:16px 22px}
 .rms-kpis.big .v{font-size:2.3rem;line-height:1.15;margin:5px 0}
 .rms-kpis.big .s{font-size:.86rem}
-.rms-say{font-size:.98rem;line-height:1.55;margin:4px 0 14px;padding:4px 0 4px 14px;border-left:3px solid #B7791F}
-[role="tablist"]{gap:4px;border-bottom:1px solid rgba(128,128,128,.25)}
+.rms-say{font-size:1rem;line-height:1.6;margin:4px 0 16px;padding:10px 16px;background:#F6F8FB;border:1px solid #E3E9EF;border-radius:4px;color:#00183E}
+[role="tablist"]{gap:4px;border-bottom:1px solid #E3E9EF}
 [role="tab"]{min-height:2.7rem !important;padding:0 1rem !important}
-[role="tab"], [role="tab"] *{font-size:.98rem !important;font-weight:600 !important}
-.rms-sec{font-size:.78rem;font-weight:650;letter-spacing:.09em;text-transform:uppercase;margin:18px 0 6px;opacity:.9}
-.rms-sec span{font-weight:400;font-size:.76rem;opacity:.65;margin-left:10px;letter-spacing:0;text-transform:none}
-.rms-tw{overflow-x:auto;border:1px solid rgba(128,128,128,.25);border-radius:6px;margin-bottom:12px}
+[role="tab"], [role="tab"] *{font-size:.95rem !important;font-weight:450 !important}
+[role="tab"][aria-selected="true"], [role="tab"][aria-selected="true"] *{color:#00183E !important;font-weight:500 !important}
+[data-baseweb="tab-highlight"]{background-color:#00183E !important;height:2px !important}
+.rms-sec{font-size:1.1rem;font-weight:400;margin:24px 0 8px;color:#00183E}
+.rms-sec span{font-weight:400;font-size:.84rem;color:#5C6B83;margin-left:10px}
+.rms-tw{overflow-x:auto;border:1px solid #E3E9EF;border-radius:8px;margin-bottom:12px}
 table.rms-tbl{border-collapse:collapse;width:100%;font-size:.9rem;margin:0}
-table.rms-tbl th{font-weight:600;font-size:.7rem;letter-spacing:.07em;text-transform:uppercase;padding:9px 12px;
- white-space:nowrap;background:rgba(128,128,128,.10);border-bottom:1px solid rgba(128,128,128,.3);
+table.rms-tbl th{font-weight:500;font-size:.8rem;color:#384B68;padding:9px 12px;
+ white-space:nowrap;background:#F6F8FB;border-bottom:1px solid #E3E9EF;
  border-top:none;border-left:none;border-right:none}
-table.rms-tbl td{padding:7px 12px;border-bottom:1px solid rgba(128,128,128,.13);white-space:nowrap;
+table.rms-tbl td{padding:8px 12px;border-bottom:1px solid #EEF2F7;white-space:nowrap;
  border-top:none;border-left:none;border-right:none}
 table.rms-tbl tr:last-child td{border-bottom:none}
 table.rms-tbl .l{text-align:left}
 table.rms-tbl .r{text-align:right;font-variant-numeric:tabular-nums}
 table.rms-tbl td.l{white-space:normal;min-width:90px}
-table.rms-tbl tr.tot td{font-weight:650;background:rgba(128,128,128,.10);border-top:1px solid rgba(128,128,128,.3)}
-table.rms-tbl tr.hl td{background:rgba(31,58,95,.14);font-weight:600}
+table.rms-tbl tr.tot td{font-weight:600;background:#F6F8FB;border-top:1px solid #E3E9EF}
+table.rms-tbl tr.hl td{background:#EEF2F7;font-weight:600}
 table.rms-tbl tr.dim td{opacity:.4}
 .b{font-weight:750}.pos{color:#B23A48;font-weight:600}.neg{color:#2E7D5B;font-weight:600}.mut{opacity:.55}
 .tag{display:inline-block;padding:1px 8px;border-radius:3px;font-weight:600;font-size:.76rem;line-height:1.4}
@@ -145,8 +148,14 @@ def _table(headers, rows, aligns, row_cls=None) -> str:
             f'<tbody>{"".join(body)}</tbody></table></div>')
 
 
+_STATUS = {"#2E7D5B", "#B7791F", "#B23A48"}
+
+
 def _kpis(items, cls="") -> str:
-    h = "".join(f'<div class="rms-kpi" style="border-left-color:{c}"><div class="k">{_e(k)}</div>'
+    """Summary figures. A status colour (green / amber / red) shows as a dot by the label; any other colour is not drawn."""
+    def dot(c):
+        return f'<i style="background:{c}"></i>' if str(c).upper() in _STATUS else ""
+    h = "".join(f'<div class="rms-kpi"><div class="k">{dot(c)}{_e(k)}</div>'
                 f'<div class="v">{v}</div><div class="s">{s}</div></div>' for k, v, s, c in items)
     return f'<div class="rms-kpis {cls}">{h}</div>'
 
