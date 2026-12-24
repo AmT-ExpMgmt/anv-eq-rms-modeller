@@ -6,9 +6,11 @@
 ## New in v21.8 - geocoder match details in the LOC file
 
 * Two ways to geocode in step 2: **Let RMS geocode all (send none)**, or **Use geocoder coordinates for all**. The second sends the
-  coordinates with the geocoder's match details: `GEODATASOURCE`, `GEOMATCHCODE`, `GEOLOCCODE` and `CONFIDENCE`.
-* `/li/geocode` returns only the data source and match code, so `GEOLOCCODE` and `CONFIDENCE` are blank unless it starts to return
-  them. `GEOMATCHCODE` is cut to 40 characters, the size of the RMS import field.
+  coordinates with the geocoder's match details, named as in an RMS multi-relational export: `GEOMATCHCODE`, `GEOLOCCODE`,
+  `GEODATASOURCE` and `GEOCONFIDENCE` (in that file `CONFIDENCE` is the flood lookup confidence, not the geocode's).
+* `/li/geocode` returns only the match code and data source. The location code and confidence come from a second call per address,
+  `POST /riskmodeler/v1/locations/geocode` (Risk Data key), and are used only when both geocoders agree on the point. If they cannot
+  be read they are left blank and step 2 says why.
 * A moved pin (or a point from the SOV) keeps the address match's details but is sent as `ADDRMATCH` 1 (Coordinate).
 * When any coordinates are sent, RMS skips locations that already have them. Before, one address with no match turned this off for all.
   The hazard lookup always runs.

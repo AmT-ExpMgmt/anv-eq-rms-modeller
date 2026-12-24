@@ -18,6 +18,7 @@ those rows, so it is saved with the quote and survives a restart:
 
     ensure_rows(rows)                 add the fields above (idempotent; older saved quotes get them too)
     geo_info(payload)                 the four GEO_INFO fields from a geocoder response
+    merge_details(info, details, lat, lon)   add the location code and confidence from Risk Modeler's address geocode
     apply_to_loc(loc_df, rows)        write LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type and the GEO_INFO columns into the LOC table
     set_include / set_include_all     send / do not send coordinates
     set_point / reset_point           move a point / put it back
@@ -41,14 +42,15 @@ FAR_FT = 1500.0                          # a point moved further than this from 
 # the app is US only (CNTRYCODE is US in the LOC file): 50 states, DC, Puerto Rico and the USVI
 LAT_RANGE = (17.0, 72.0)
 LON_RANGE = (-180.0, -64.0)
-# what the geocoder says about its match: (field on the review row, LOC import column, name in the geocoder's response). The LOC
-# names are the import field names in Moody's DLM and HD Reference Guide, Table 5. /li/geocode returns the first two; the other two
-# are read if it ever returns them and are blank until then.
-GEO_INFO = (("Geo Data Source", "GEODATASOURCE", "geoDataSourceId"),
-            ("Geo Match Code", "GEOMATCHCODE", "geoMatchCode"),
+# what the geocoder says about its match: (field on the review row, LOC column, name in the API response). The LOC names and order are
+# those of an RMS multi-relational export. The confidence is GEOCONFIDENCE: in that file CONFIDENCE is the FLOOD lookup confidence.
+# /li/geocode returns the match code and data source; the other two come from Risk Modeler's own address geocode (merge_details).
+GEO_INFO = (("Geo Match Code", "GEOMATCHCODE", "geoMatchCode"),
             ("Geo Loc Code", "GEOLOCCODE", "geoLocationCode"),
-            ("Geo Confidence", "CONFIDENCE", "geoResolutionConfidence"))
-GEO_INFO_MAX = {"GEOMATCHCODE": 40, "GEOLOCCODE": 40}      # varchar(40) in the import file; the geocoder's match code can be longer
+            ("Geo Data Source", "GEODATASOURCE", "geoDataSourceId"),
+            ("Geo Confidence", "GEOCONFIDENCE", "geoResolutionConfidence"))
+GEO_NOTE = "Geo Info Note"               # why a location has no location code / confidence ('' = it has them)
+SAME_POINT_FT = 50.0                     # the two geocoders agree when their points are this close
 GEO_DATA_SOURCES = {0: "Failed", 4: "Parcel", 8: "Street", 16: "Building", 32: "GLM", 64: "Tabular"}
 SNAP_FIELDS = ("Latitude", "Longitude", "Resolution Code", "Resolution Type", "Moved", "Include")
 
@@ -172,6 +174,7 @@ def ensure_rows(rows: list) -> list:
         r.setdefault("SOV", False)
         for field, _col, _api in GEO_INFO:
             r.setdefault(field, None)
+        r.setdefault(GEO_NOTE, "")
     return rows
 
 
@@ -179,6 +182,39 @@ def geo_info(payload) -> dict:
     """The GEO_INFO fields of one geocoder response (None where it does not return one)."""
     payload = payload if isinstance(payload, dict) else {}
     return {field: (None if payload.get(api) in (None, "") else payload.get(api)) for field, _col, api in GEO_INFO}
+
+
+def _find(obj, key):
+    """The first non-blank value of `key` anywhere in a JSON response (Risk Modeler nests some address fields)."""
+    if isinstance(obj, dict):
+        if obj.get(key) not in (None, "") and not isinstance(obj[key], (dict, list)):
+            return obj[key]
+        obj = list(obj.values())
+    if isinstance(obj, list):
+        for v in obj:
+            hit = _find(v, key)
+            if hit is not None:
+                return hit
+    return None
+
+
+def missing_details(info: dict) -> bool:
+    return info.get("Geo Loc Code") is None or info.get("Geo Confidence") is None
+
+
+def merge_details(info: dict, details, lat, lon) -> str:
+    """Fill the fields /li/geocode left blank from Risk Modeler's geocode of the same address. -> '' or why nothing / not all was filled.
+    Used only when both geocoders put the address at the same point: otherwise the values would describe a different match."""
+    a, b = _f(_find(details, "latitude")), _f(_find(details, "longitude"))
+    if a is None or b is None:
+        return "Risk Modeler did not geocode this address"
+    d = haversine_ft(a, b, float(lat), float(lon))
+    if d > SAME_POINT_FT:
+        return f"Risk Modeler puts this address {fmt_dist(d)} away, so its details were not used"
+    for field, _col, api in GEO_INFO:
+        if info.get(field) is None:
+            info[field] = _find(details, api)
+    return "Risk Modeler did not return both fields" if missing_details(info) else ""
 
 
 def data_source_label(v) -> str:
@@ -312,7 +348,7 @@ def apply_to_loc(loc_df, rows: list):
     rows (same order). A location that does not send coordinates has all of them left blank, which is what makes RMS geocode it.
     A point placed by hand (or from the SOV) has ADDRMATCH 1, Coordinate, and still carries the address match's GEO_INFO."""
     import pandas as pd
-    out = loc_df.copy()
+    out = loc_df.drop(columns="CONFIDENCE", errors="ignore")      # an earlier build used this name, which RMS reads as flood confidence
     if len(out) != len(rows):
         raise ValueError(f"The LOC file has {len(out)} rows but the geocode review has {len(rows)} - build the files again.")
     lats, lons, codes, kinds = [], [], [], []
@@ -320,7 +356,7 @@ def apply_to_loc(loc_df, rows: list):
     for r in rows:
         for field, col, _api in GEO_INFO:
             v = r.get(field) if sends_coords(r) else None
-            info[col].append(str(v)[:GEO_INFO_MAX[col]] if v is not None and col in GEO_INFO_MAX else v)
+            info[col].append(int(v) if isinstance(v, float) and v.is_integer() else v)      # 100, not 100.0
         if sends_coords(r):
             lats.append(round(float(r["Latitude"]), 7))
             lons.append(round(float(r["Longitude"]), 7))

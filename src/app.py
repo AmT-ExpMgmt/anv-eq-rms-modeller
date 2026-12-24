@@ -441,6 +441,18 @@ class RmsAnalysisApi:
                 job_id = location.rstrip("/").split("/")[-1]
         return job_id
 
+    def geocode_address(self, street, city, county, state_code, postal) -> tuple:
+        """Risk Modeler's geocode of one address (it stores nothing). Unlike /li/geocode it is documented to return geoLocationCode and
+        geoResolutionConfidence. -> (payload | None, error text)."""
+        body = {"country": {"countryCode": "US", "countryScheme": "ISO2A", "countryRmsCode": "US"},
+                "streetAddress": street, "cityName": city, "admin2Name": county, "admin1Code": state_code, "postalCode": postal}
+        body = {k: v for k, v in body.items() if v}
+        status, text, _ = self._post(f"https://{self.host}/riskmodeler/v1/locations/geocode", json.dumps(body), retries=1)
+        payload = self._safe_json(text)
+        if 200 <= status < 300 and isinstance(payload, (dict, list)):
+            return payload, ""
+        return None, f"Risk Modeler geocode: HTTP {status} - {text[:200]}"
+
     def submit_geocode_job(self, edm_name: str, portfolio_id: str, engine_type: str,
                             engine_version: str, skip_prev_geocoded: bool) -> tuple[str, str]:
         url = f"https://{self.host}/riskmodeler/v1/portfolios/{portfolio_id}/geohaz?datasource={edm_name}"
@@ -998,7 +1010,7 @@ ACC_HEADERS = [
 LOC_HEADERS = [
     "ACCNTNUM","LOCNUM","LOCNAME","STREETNAME","CITY","COUNTY","CRESTA","STATE","STATECODE","POSTALCODE",
     "LATITUDE","LONGITUDE","ADDRMATCH","Resolution Type",
-    "GEODATASOURCE","GEOMATCHCODE","GEOLOCCODE","CONFIDENCE","CNTRYSCHEME","CNTRYCODE",
+    "GEOMATCHCODE","GEOLOCCODE","GEODATASOURCE","GEOCONFIDENCE","CNTRYSCHEME","CNTRYCODE",
     "NUMBLDGS","BLDGSCHEME","BLDGCLASS","OCCSCHEME","OCCTYPE","YEARBUILT","NUMSTORIES",
     "INCEPTDATE","EXPIREDATE","EQCV1DED","EQCV1DCUR","EQCV1VAL","EQCV1VCUR","EQCV2DED",
     "EQCV2DCUR","EQCV2VAL","EQCV2VCUR","EQCV2CVM","EQCV3DED","EQCV3DCUR","EQCV3VAL",
@@ -1142,8 +1154,11 @@ def build_loc_row(account, loc, loc_number, geocode_fields):
     return row
 
 
-def geocode_and_build(api, account, locations_df):
-    """Single-pass pipeline: geocodes every location with a STREETNAME and builds the matching LOC row."""
+def geocode_and_build(api, account, locations_df, details_api=None):
+    """Single-pass pipeline: geocodes every location with a STREETNAME and builds the matching LOC row.
+    details_api (RmsAnalysisApi) supplies the location code and confidence /li/geocode does not return. It never stops the build: the
+    error is kept as the note on each location left without them, and after 3 failures in a row it is not called again."""
+    details_fails, details_error = 0, "" if details_api is not None else "no Risk Data key is set"
     preview_rows = []
     loc_rows = []
     ok_count = 0
@@ -1165,7 +1180,7 @@ def geocode_and_build(api, account, locations_df):
             "Latitude": None, "Longitude": None, "Resolution Code": None,
             "Resolution Type": "", "State Helper": "", "County Helper": "", "Cresta Zone Helper": "",
         }
-        geo_info = _geo.geo_info(None)
+        geo_info, geo_note = _geo.geo_info(None), ""
 
         lat = lon = None
         if status == 200 and isinstance(payload, dict):
@@ -1184,6 +1199,16 @@ def geocode_and_build(api, account, locations_df):
             state_from_api = str(payload.get("admin1Code", "")).strip().upper()
             geocode_fields["State Helper"] = state_from_api or str(loc_dict.get("STATE", "")).strip().upper()
             ok_count += 1
+            if _geo.missing_details(geo_info):
+                geo_note = details_error
+                if not details_error:
+                    details, geo_note = details_api.geocode_address(
+                        street, str(loc_dict.get("CITY", "") or ""), str(loc_dict.get("COUNTY", "") or ""),
+                        geocode_fields["State Helper"], str(loc_dict.get("ZIPCODE", "") or ""))
+                    details_fails = details_fails + 1 if geo_note else 0
+                    if details_fails >= 3:
+                        details_error = geo_note
+                    geo_note = geo_note or _geo.merge_details(geo_info, details, lat, lon)
         elif status == 200:
             geocode_fields["Resolution Type"] = "ERROR: HTTP 200 but no coordinates in response"
         else:
@@ -1217,7 +1242,7 @@ def geocode_and_build(api, account, locations_df):
             # the address geocode here is left out, so RMS geocodes the address itself - the same as a run with nothing sent.
             "SOV": sov, "Include": sov,
             # what the geocoder said about its match; anv_geo.apply_to_loc puts it in the LOC file with the coordinates
-            **geo_info,
+            **geo_info, _geo.GEO_NOTE: geo_note,
         })
 
         loc_rows.append(build_loc_row(account, loc_dict, len(loc_rows) + 1, geocode_fields))
@@ -3402,7 +3427,9 @@ def _step_quote():
             api = GeocodeApi(host.strip(), api_key, verify=verify_ssl)
             with _seismic_spinner("Geocoding locations and building the RMS files..."):
                 acc_df, loc_df, preview_rows, ok_count, total_count = geocode_and_build(
-                    api, _rms_account(draft["account"]), _build_locations)
+                    api, _rms_account(draft["account"]), _build_locations,
+                    details_api=RmsAnalysisApi(rms_import_host, rms_import_api_key, verify=rms_import_verify_ssl)
+                    if rms_import_api_key else None)
             if total_count == 0:
                 st.warning("No location has a street name - add at least one above.")
             else:
@@ -3689,6 +3716,10 @@ def _step_geocode():
             st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
                        + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
                        + (" ..." if len(coarse) > 6 else "") + ". Drag the pin onto the building, or let RMS geocode them.")
+        _nd = [(k + 1, r[_geo.GEO_NOTE]) for k, r in enumerate(rows) if _geo.sends_coords(r) and r.get(_geo.GEO_NOTE)]
+        if _nd:
+            st.warning(f"{len(_nd)} location(s) will be sent without a location code or confidence (GEOLOCCODE, GEOCONFIDENCE): "
+                       + "; ".join(f"row {k} - {why}" for k, why in _nd[:3]) + (" ..." if len(_nd) > 3 else ""))
         _gm = ss.pop("geo_msg", None)
         if _gm:
             {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])
@@ -3782,10 +3813,12 @@ def _step_geocode():
                                  "Street": r.get("STREETNAME", ""), "City": r.get("CITY", ""), "State": r.get("State (resolved)", ""),
                                  "Precision": r.get("Resolution Type") or "", "Latitude": r.get("Latitude"),
                                  "Longitude": r.get("Longitude"), "Data source": _geo.data_source_label(r.get("Geo Data Source")),
-                                 "Match code": r.get("Geo Match Code") or "", "Status": _geo.status_of(r)} for k, r in enumerate(rows)])
+                                 "Match code": r.get("Geo Match Code") or "",
+                                 "Location code": r.get("Geo Loc Code") or "", "Confidence": r.get("Geo Confidence"), "Status": _geo.status_of(r)} for k, r in enumerate(rows)])
             ed = st.data_editor(tdf, hide_index=True, width="stretch", key=f"geo_tbl_{ev}", num_rows="fixed",
                                 height=int(min(38 + 35 * n, 420)),
-                                disabled=["#", "Street", "City", "State", "Precision", "Data source", "Match code", "Status"],
+                                disabled=["#", "Street", "City", "State", "Precision", "Data source", "Match code", "Location code", "Confidence",
+                                          "Status"],
                                 column_config={"Send": st.column_config.CheckboxColumn(help="Tick to send this location's coordinates to RMS. "
                                                                                            "Untick to let RMS geocode it."),
                                                "Latitude": st.column_config.NumberColumn(format="%.6f"),
