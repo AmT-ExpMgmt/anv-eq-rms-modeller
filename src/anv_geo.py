@@ -14,8 +14,11 @@ those rows, so it is saved with the quote and survives a restart:
     SOV       True = the coordinates came from the SOV (sent as resolution 1, Coordinate)
     Moved     True = the point was placed by hand
 
+    Geo Data Source / Geo Match Code / Geo Loc Code / Geo Confidence   what the geocoder said about its match (see GEO_INFO)
+
     ensure_rows(rows)                 add the fields above (idempotent; older saved quotes get them too)
-    apply_to_loc(loc_df, rows)        write LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type into the LOC table
+    geo_info(payload)                 the four GEO_INFO fields from a geocoder response
+    apply_to_loc(loc_df, rows)        write LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type and the GEO_INFO columns into the LOC table
     set_include / set_include_all     send / do not send coordinates
     set_point / reset_point           move a point / put it back
     snapshot / restore                one location's state, for 'Undo' (as many steps back as you like)
@@ -38,6 +41,15 @@ FAR_FT = 1500.0                          # a point moved further than this from 
 # the app is US only (CNTRYCODE is US in the LOC file): 50 states, DC, Puerto Rico and the USVI
 LAT_RANGE = (17.0, 72.0)
 LON_RANGE = (-180.0, -64.0)
+# what the geocoder says about its match: (field on the review row, LOC import column, name in the geocoder's response). The LOC
+# names are the import field names in Moody's DLM and HD Reference Guide, Table 5. /li/geocode returns the first two; the other two
+# are read if it ever returns them and are blank until then.
+GEO_INFO = (("Geo Data Source", "GEODATASOURCE", "geoDataSourceId"),
+            ("Geo Match Code", "GEOMATCHCODE", "geoMatchCode"),
+            ("Geo Loc Code", "GEOLOCCODE", "geoLocationCode"),
+            ("Geo Confidence", "CONFIDENCE", "geoResolutionConfidence"))
+GEO_INFO_MAX = {"GEOMATCHCODE": 40, "GEOLOCCODE": 40}      # varchar(40) in the import file; the geocoder's match code can be longer
+GEO_DATA_SOURCES = {0: "Failed", 4: "Parcel", 8: "Street", 16: "Building", 32: "GLM", 64: "Tabular"}
 SNAP_FIELDS = ("Latitude", "Longitude", "Resolution Code", "Resolution Type", "Moved", "Include")
 
 
@@ -158,7 +170,20 @@ def ensure_rows(rows: list) -> list:
         r.setdefault("Include", True)
         r.setdefault("Moved", False)
         r.setdefault("SOV", False)
+        for field, _col, _api in GEO_INFO:
+            r.setdefault(field, None)
     return rows
+
+
+def geo_info(payload) -> dict:
+    """The GEO_INFO fields of one geocoder response (None where it does not return one)."""
+    payload = payload if isinstance(payload, dict) else {}
+    return {field: (None if payload.get(api) in (None, "") else payload.get(api)) for field, _col, api in GEO_INFO}
+
+
+def data_source_label(v) -> str:
+    n = _f(v)
+    return "" if n is None else GEO_DATA_SOURCES.get(int(n), str(v))
 
 
 def has_coords(r) -> bool:
@@ -283,14 +308,19 @@ def apply_table(rows: list, table_rows: list) -> list:
 # the LOC file
 # --------------------------------------------------------------------------------------------------------------------
 def apply_to_loc(loc_df, rows: list):
-    """A copy of the LOC table with LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type set from the review rows (same order).
-    A location that does not send coordinates has all four left blank, which is what makes RMS geocode it."""
+    """A copy of the LOC table with LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type and the GEO_INFO columns set from the review
+    rows (same order). A location that does not send coordinates has all of them left blank, which is what makes RMS geocode it.
+    A point placed by hand (or from the SOV) has ADDRMATCH 1, Coordinate, and still carries the address match's GEO_INFO."""
     import pandas as pd
     out = loc_df.copy()
     if len(out) != len(rows):
         raise ValueError(f"The LOC file has {len(out)} rows but the geocode review has {len(rows)} - build the files again.")
     lats, lons, codes, kinds = [], [], [], []
+    info = {col: [] for _field, col, _api in GEO_INFO}
     for r in rows:
+        for field, col, _api in GEO_INFO:
+            v = r.get(field) if sends_coords(r) else None
+            info[col].append(str(v)[:GEO_INFO_MAX[col]] if v is not None and col in GEO_INFO_MAX else v)
         if sends_coords(r):
             lats.append(round(float(r["Latitude"]), 7))
             lons.append(round(float(r["Longitude"]), 7))
@@ -304,22 +334,18 @@ def apply_to_loc(loc_df, rows: list):
     # object columns holding numbers and nulls: the CSV then shows 4, not 4.0, and a blank where nothing is sent
     out["LATITUDE"], out["LONGITUDE"] = pd.Series(lats, index=out.index, dtype=object), pd.Series(lons, index=out.index, dtype=object)
     out["ADDRMATCH"], out["Resolution Type"] = pd.Series(codes, index=out.index, dtype=object), pd.Series(kinds, index=out.index, dtype=object)
+    for col, vals in info.items():
+        out[col] = pd.Series(vals, index=out.index, dtype=object)
     return out
 
 
-def skip_prev_geocoded(rows: list, setting: bool, n_failed: int = 0) -> bool:
+def skip_prev_geocoded(rows: list, setting: bool) -> bool:
     """The RMS geocode option 'skip locations that are already geocoded'.
-       - the setting is off                                   -> False (RMS geocodes everything)
-       - a point was placed by hand, or some locations send coordinates and others do not
-                                                              -> True: the points that were sent are kept, RMS geocodes the blank ones
-       - otherwise (no coordinates sent at all, or locations with no match)
-                                                              -> False, as it always was when a location has no coordinates"""
-    if not setting:
-        return False
-    c = counts(rows)
-    if c["moved"] or (c["excluded"] and c["sent"]):
-        return True
-    return not (c["excluded"] or n_failed or c["no_match"])
+       - the setting is off                    -> False (RMS geocodes everything)
+       - any location sends coordinates        -> True: the points that were sent are kept, RMS geocodes only the blank ones
+       - no coordinates sent at all            -> False (RMS geocodes everything)
+    The hazard lookup is never skipped, whatever this says."""
+    return bool(setting) and counts(rows)["sent"] > 0
 
 
 DECK_M_PER_PX_Z0 = 78271.51696          # deck.gl: the world is 512 px wide at zoom 0

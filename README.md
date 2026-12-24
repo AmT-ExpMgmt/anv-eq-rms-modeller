@@ -1,7 +1,17 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.7
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.8
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v21.8 - geocoder match details in the LOC file
+
+* Two ways to geocode in step 2: **Let RMS geocode all (send none)**, or **Use geocoder coordinates for all**. The second sends the
+  coordinates with the geocoder's match details: `GEODATASOURCE`, `GEOMATCHCODE`, `GEOLOCCODE` and `CONFIDENCE`.
+* `/li/geocode` returns only the data source and match code, so `GEOLOCCODE` and `CONFIDENCE` are blank unless it starts to return
+  them. `GEOMATCHCODE` is cut to 40 characters, the size of the RMS import field.
+* A moved pin (or a point from the SOV) keeps the address match's details but is sent as `ADDRMATCH` 1 (Coordinate).
+* When any coordinates are sent, RMS skips locations that already have them. Before, one address with no match turned this off for all.
+  The hazard lookup always runs.
 
 ## New in v21.7 - PacificPoint look
 
@@ -11,7 +21,7 @@
 
 ## New in v20.3 - the Geocode step (step 2)
 
-* **Send or leave out coordinates.** "Send coordinates for all" / "Let RMS geocode all (send none)", plus a Send tick per location (table) and a
+* **Send or leave out coordinates.** "Use geocoder coordinates for all" / "Let RMS geocode all (send none)", plus a Send tick per location (table) and a
   toggle for the selected location. A location that is left out has LATITUDE, LONGITUDE and ADDRMATCH blank in the LOC file, so RMS geocodes
   it itself during the geocode + hazard job. When some locations send coordinates and others do not (or a pin was placed by hand), the geocode
   job is told to skip locations that already have coordinates, so the points you sent are kept.
@@ -27,8 +37,8 @@
 
 By default RMS geocodes every address itself during the geocode + hazard job, so a run gives the same results as a run where
 nothing was sent; the app's geocode and map are a check. Coordinates are only sent for a pin placed by hand, or when the SOV
-supplies latitude / longitude. Those are sent with resolution code 1 (Coordinate), never the address match's code. "Send
-coordinates for all" is still there, but then RMS skips its own geocode for those locations and results can differ.
+supplies latitude / longitude. Those are sent with resolution code 1 (Coordinate), never the address match's code. "Use
+geocoder coordinates for all" is still there, but then RMS skips its own geocode for those locations and results can differ.
 
 To see why two runs of the same account differ, compare their results workbooks:
 `python tools/compare_locations.py run_A.xlsx run_B.xlsx --out differences.csv` (distance between the points, geocode

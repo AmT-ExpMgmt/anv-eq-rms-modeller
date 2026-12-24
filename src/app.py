@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.7 · 17 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.8 · 24 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.7-anv-style"
-BUILD_LABEL = "v21.7 · 17 Dec 2026"
+BUILD_ID = "v21.8-geo-info"
+BUILD_LABEL = "v21.8 · 24 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -997,7 +997,8 @@ ACC_HEADERS = [
 
 LOC_HEADERS = [
     "ACCNTNUM","LOCNUM","LOCNAME","STREETNAME","CITY","COUNTY","CRESTA","STATE","STATECODE","POSTALCODE",
-    "LATITUDE","LONGITUDE","ADDRMATCH","Resolution Type","CNTRYSCHEME","CNTRYCODE",
+    "LATITUDE","LONGITUDE","ADDRMATCH","Resolution Type",
+    "GEODATASOURCE","GEOMATCHCODE","GEOLOCCODE","CONFIDENCE","CNTRYSCHEME","CNTRYCODE",
     "NUMBLDGS","BLDGSCHEME","BLDGCLASS","OCCSCHEME","OCCTYPE","YEARBUILT","NUMSTORIES",
     "INCEPTDATE","EXPIREDATE","EQCV1DED","EQCV1DCUR","EQCV1VAL","EQCV1VCUR","EQCV2DED",
     "EQCV2DCUR","EQCV2VAL","EQCV2VCUR","EQCV2CVM","EQCV3DED","EQCV3DCUR","EQCV3VAL",
@@ -1164,6 +1165,7 @@ def geocode_and_build(api, account, locations_df):
             "Latitude": None, "Longitude": None, "Resolution Code": None,
             "Resolution Type": "", "State Helper": "", "County Helper": "", "Cresta Zone Helper": "",
         }
+        geo_info = _geo.geo_info(None)
 
         lat = lon = None
         if status == 200 and isinstance(payload, dict):
@@ -1172,6 +1174,7 @@ def geocode_and_build(api, account, locations_df):
 
         if status == 200 and lat is not None and lon is not None:
             res_code = payload.get("rmsGeoModelResolutionCode")
+            geo_info = _geo.geo_info(payload)
             geocode_fields["Latitude"] = lat
             geocode_fields["Longitude"] = lon
             geocode_fields["Resolution Code"] = res_code
@@ -1213,6 +1216,8 @@ def geocode_and_build(api, account, locations_df):
             # Only deliberate points (SOV coordinates, or a pin placed by hand later) are sent to RMS. A point that came from
             # the address geocode here is left out, so RMS geocodes the address itself - the same as a run with nothing sent.
             "SOV": sov, "Include": sov,
+            # what the geocoder said about its match; anv_geo.apply_to_loc puts it in the LOC file with the coordinates
+            **geo_info,
         })
 
         loc_rows.append(build_loc_row(account, loc_dict, len(loc_rows) + 1, geocode_fields))
@@ -3690,11 +3695,11 @@ def _step_geocode():
 
     _sec("Coordinates")
     b1, b2, b3 = st.columns([2.2, 2.6, 4])
-    b1.button("Send coordinates for all", key="geo_inc_all", width="stretch", on_click=_geo_all, args=(True,),
-              help="Put the latitude / longitude shown here for every location into the LOC file. RMS then skips its own "
-                   "geocode for them, so results can differ from a normal RMS run.")
+    b1.button("Use geocoder coordinates for all", key="geo_inc_all", width="stretch", on_click=_geo_all, args=(True,),
+              help="Put the latitude / longitude shown here, and the geocoder's match details, into the LOC file for every location. RMS "
+                   "then skips its own geocode for them (it always runs the hazard lookup), so results can differ from a normal RMS run.")
     b2.button("Let RMS geocode all (send none)", key="geo_exc_all", width="stretch", on_click=_geo_all, args=(False,),
-              help="Leave latitude, longitude and the match code blank for every location, so RMS geocodes them itself during "
+              help="Leave latitude, longitude and the match details blank for every location, so RMS geocodes them itself during "
                    "the geocode + hazard step (the default).")
     b3.caption("By default RMS geocodes every address itself, so results match a normal RMS run; the map here is a check. "
                "Only a pin you place by hand, or coordinates from the SOV, are sent. Choose per location in the table, "
@@ -3776,10 +3781,11 @@ def _step_geocode():
             tdf = pd.DataFrame([{"Send": bool(r.get("Include", True)) and _geo.has_coords(r), "#": k + 1,
                                  "Street": r.get("STREETNAME", ""), "City": r.get("CITY", ""), "State": r.get("State (resolved)", ""),
                                  "Precision": r.get("Resolution Type") or "", "Latitude": r.get("Latitude"),
-                                 "Longitude": r.get("Longitude"), "Status": _geo.status_of(r)} for k, r in enumerate(rows)])
+                                 "Longitude": r.get("Longitude"), "Data source": _geo.data_source_label(r.get("Geo Data Source")),
+                                 "Match code": r.get("Geo Match Code") or "", "Status": _geo.status_of(r)} for k, r in enumerate(rows)])
             ed = st.data_editor(tdf, hide_index=True, width="stretch", key=f"geo_tbl_{ev}", num_rows="fixed",
                                 height=int(min(38 + 35 * n, 420)),
-                                disabled=["#", "Street", "City", "State", "Precision", "Status"],
+                                disabled=["#", "Street", "City", "State", "Precision", "Data source", "Match code", "Status"],
                                 column_config={"Send": st.column_config.CheckboxColumn(help="Tick to send this location's coordinates to RMS. "
                                                                                            "Untick to let RMS geocode it."),
                                                "Latitude": st.column_config.NumberColumn(format="%.6f"),
@@ -3798,9 +3804,12 @@ def _step_geocode():
                     ss["geo_msg"] = ("warning", " ".join(probs[:4]))
                 st.rerun()
             st.caption("Latitude and longitude can be edited here too. A point placed by hand is always sent.")
-        if cnt["moved"] or (cnt["excluded"] and cnt["sent"]):
+        if cnt["sent"] and not skip_prev_geocoded:
+            st.warning("'Skip re-geocoding in RMS' is off on the Settings page, so RMS will geocode every location again and replace the "
+                       "coordinates and match details sent from here. Turn it on to keep them.")
+        elif cnt["sent"]:
             st.caption("When RMS runs the geocode step it is told to skip locations that already have coordinates, so the points above "
-                       "are kept and only the ones sent without coordinates are geocoded by RMS.")
+                       "are kept and only the ones sent without coordinates are geocoded by RMS. The hazard lookup always runs for every location.")
 
     with st.expander("RMS import files (ACC / LOC)"):
         t1, t2 = st.tabs(["ACC", "LOC"])
@@ -4051,7 +4060,7 @@ def _stale_files_warning() -> None:
 
 def _geo_skip() -> bool:
     """The geocode job's 'skip locations that already have coordinates' flag - see anv_geo.skip_prev_geocoded."""
-    return _geo.skip_prev_geocoded(ss.get("preview_rows") or [], bool(skip_prev_geocoded), len(ss.get("geo_failed") or []))
+    return _geo.skip_prev_geocoded(ss.get("preview_rows") or [], bool(skip_prev_geocoded))
 
 
 def _rms_creds():
