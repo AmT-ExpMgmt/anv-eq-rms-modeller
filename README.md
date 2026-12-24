@@ -1,7 +1,12 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.9
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.10
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v21.10
+
+* The storage warnings are folded into **Storage notes**. A save that fails is still shown in full.
+* Step 2 no longer warns when `GEOLOCCODE` / `GEOCONFIDENCE` are blank; the locations table shows which rows have them.
 
 ## New in v21.9
 
@@ -18,7 +23,7 @@
   `GEODATASOURCE` and `GEOCONFIDENCE` (in that file `CONFIDENCE` is the flood lookup confidence, not the geocode's).
 * `/li/geocode` returns only the match code and data source. The location code and confidence come from a second call per address,
   `POST /riskmodeler/v1/locations/geocode` (Risk Data key), and are used only when both geocoders agree on the point. If they cannot
-  be read they are left blank and step 2 says why.
+  be read they are left blank.
 * A moved pin (or a point from the SOV) keeps the address match's details but is sent as `ADDRMATCH` 1 (Coordinate).
 * When any coordinates are sent, RMS skips locations that already have them. Before, one address with no match turned this off for all.
   The hazard lookup always runs.

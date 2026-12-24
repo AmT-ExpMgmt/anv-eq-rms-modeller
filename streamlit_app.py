@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.9 · 24 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.10 · 24 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.9-geo-ids"
-BUILD_LABEL = "v21.9 · 24 Dec 2026"
+BUILD_ID = "v21.10-quiet-notes"
+BUILD_LABEL = "v21.10 · 24 Dec 2026"
 
 _BUNDLED_MODULES = [
     ('anv_ref', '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'),
@@ -1856,6 +1856,14 @@ def _sync_library(force: bool = False, only: str | None = None) -> dict:
 
 
 def _storage_banner(with_backup: bool = False) -> None:
+    """The storage warnings, folded away. A save that actually fails is still reported in the open (see _workspace_view)."""
+    if ARCHIVE.on_share and not ARCHIVE.share_suspect and STORE.durable:
+        return
+    with st.expander("Storage notes", expanded=False):
+        _storage_notes(with_backup)
+
+
+def _storage_notes(with_backup: bool = False) -> None:
     """Plain-English warnings when results are not as safe as they should be."""
     if not ARCHIVE.on_share:
         n = len(ARCHIVE.local_roots)
@@ -3749,10 +3757,6 @@ def _step_geocode():
             st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
                        + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
                        + (" ..." if len(coarse) > 6 else "") + ". Drag the pin onto the building, or let RMS geocode them.")
-        _nd = [(k + 1, r[_geo.GEO_NOTE]) for k, r in enumerate(rows) if _geo.sends_coords(r) and r.get(_geo.GEO_NOTE)]
-        if _nd:
-            st.warning(f"{len(_nd)} location(s) will be sent without a location code or confidence (GEOLOCCODE, GEOCONFIDENCE): "
-                       + "; ".join(f"row {k} - {why}" for k, why in _nd[:3]) + (" ..." if len(_nd) > 3 else ""))
         _gm = ss.pop("geo_msg", None)
         if _gm:
             {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])

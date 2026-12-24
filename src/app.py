@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.9 · 24 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.10 · 24 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.9-geo-ids"
-BUILD_LABEL = "v21.9 · 24 Dec 2026"
+BUILD_ID = "v21.10-quiet-notes"
+BUILD_LABEL = "v21.10 · 24 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -1843,6 +1843,14 @@ def _sync_library(force: bool = False, only: str | None = None) -> dict:
 
 
 def _storage_banner(with_backup: bool = False) -> None:
+    """The storage warnings, folded away. A save that actually fails is still reported in the open (see _workspace_view)."""
+    if ARCHIVE.on_share and not ARCHIVE.share_suspect and STORE.durable:
+        return
+    with st.expander("Storage notes", expanded=False):
+        _storage_notes(with_backup)
+
+
+def _storage_notes(with_backup: bool = False) -> None:
     """Plain-English warnings when results are not as safe as they should be."""
     if not ARCHIVE.on_share:
         n = len(ARCHIVE.local_roots)
@@ -3736,10 +3744,6 @@ def _step_geocode():
             st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
                        + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
                        + (" ..." if len(coarse) > 6 else "") + ". Drag the pin onto the building, or let RMS geocode them.")
-        _nd = [(k + 1, r[_geo.GEO_NOTE]) for k, r in enumerate(rows) if _geo.sends_coords(r) and r.get(_geo.GEO_NOTE)]
-        if _nd:
-            st.warning(f"{len(_nd)} location(s) will be sent without a location code or confidence (GEOLOCCODE, GEOCONFIDENCE): "
-                       + "; ".join(f"row {k} - {why}" for k, why in _nd[:3]) + (" ..." if len(_nd) > 3 else ""))
         _gm = ss.pop("geo_msg", None)
         if _gm:
             {"error": st.error, "warning": st.warning, "info": st.info}.get(_gm[0], st.info)(_gm[1])
