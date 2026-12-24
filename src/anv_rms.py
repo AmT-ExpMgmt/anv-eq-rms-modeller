@@ -204,6 +204,29 @@ def list_analyses_for_edm(http: Http, c: Creds, edm_name: str) -> list:
     return rows
 
 
+def read_edm(http: Http, c: Creds, exposure_id: str, edm_name: str, max_portfolios: int = 12) -> dict:
+    """What is inside an EDM: {'portfolios', 'accounts' {portfolio_id: [...]}, 'analyses', 'errors'}. Read side by side; one part that
+    cannot be read is reported in 'errors' and the rest is still returned."""
+    d = {"portfolios": [], "accounts": {}, "analyses": [], "errors": []}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_an = pool.submit(list_analyses_for_edm, http, c, edm_name)
+        try:
+            d["portfolios"] = list_portfolios(http, c, exposure_id)
+            jobs = [(p, pool.submit(list_accounts, http, c, exposure_id, p["portfolio_id"])) for p in d["portfolios"][:max_portfolios]]
+            for p, f in jobs:
+                try:
+                    d["accounts"][p["portfolio_id"]] = f.result()
+                except Exception as exc:                                          # noqa: BLE001
+                    d["errors"].append(f"Accounts of portfolio {p['name']}: {exc}")
+        except Exception as exc:                                                  # noqa: BLE001
+            d["errors"].append(str(exc))
+        try:
+            d["analyses"] = f_an.result()
+        except Exception as exc:                                                  # noqa: BLE001
+            d["errors"].append(str(exc))
+    return d
+
+
 def search_analyses(http: Http, c: Creds, text: str = "", days: int = 60, peril: str = "EQ",
                     hide_quotes: bool = True, max_pages: int = 3) -> list:
     """Recent analyses for picking the monthly in-force portfolio.  Server side: created in the last `days` days.

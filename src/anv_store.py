@@ -16,6 +16,7 @@ import tempfile
 import time
 import uuid
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -118,6 +119,15 @@ def _is_temp(p) -> bool:
         return False
 
 
+def _side_by_side(fn, items, workers: int = 8) -> list:
+    """[fn(x) for x in items], several at a time: file work on a network share is mostly waiting."""
+    items = list(items)
+    if len(items) < 2:
+        return [fn(x) for x in items]
+    with ThreadPoolExecutor(max_workers=min(workers, len(items))) as pool:
+        return list(pool.map(fn, items))
+
+
 def results_usable(res) -> bool:
     """True if a saved results state has what the results screen needs."""
     return (isinstance(res, dict) and res.get("stage") == "done" and isinstance(res.get("bundle"), dict)
@@ -208,12 +218,17 @@ class Vault:
         except Exception:                                    # noqa: BLE001
             return None
 
-    def write(self, row: dict) -> tuple:
+    @staticmethod
+    def pack_row(row: dict) -> tuple:
+        """(body, digest) of an account row: the same for every folder, so it is worked out once."""
+        body = zlib.compress(json.dumps(row, separators=(",", ":")).encode("utf-8"), 6)
+        return body, _sha(body)
+
+    def write(self, row: dict, packed: tuple | None = None) -> tuple:
         """-> (ok, message). Writes atomically, then reads the file back and checks it before reporting success."""
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
-            body = zlib.compress(json.dumps(row, separators=(",", ":")).encode("utf-8"), 6)
-            digest = _sha(body)
+            body, digest = packed or self.pack_row(row)
             path = self._rec(row["id"])
             _atomic_write(path, self.MAGIC + b"\n" + digest.encode("ascii") + b"\n" + body)
             back = self._parse(path.read_bytes())
@@ -233,19 +248,21 @@ class Vault:
 
     def metas(self, only: str | None = None) -> dict:
         """{id: meta} for every account whose .rec file is present (just one account if `only` is given)."""
-        out = {}
-        try:
-            files = [self._meta(only)] if only else list(self.dir.glob("*.meta.json"))
-        except Exception:                                    # noqa: BLE001
-            return out
-        for p in files:
+        def read(p):
             try:
-                m = json.loads(p.read_text(encoding="utf-8"))
-                if m.get("id") and m.get("updated") and self._rec(m["id"]).exists():
-                    out[m["id"]] = m
+                return json.loads(p.read_text(encoding="utf-8"))
             except Exception:                                # noqa: BLE001
-                continue
-        return out
+                return {}
+        try:
+            if only:
+                files, have = [self._meta(only)], ({only} if self._rec(only).exists() else set())
+            else:                                            # one look at the folder, then the small files side by side (it may be a network share)
+                names = os.listdir(self.dir)
+                files = [self.dir / n for n in names if n.endswith(".meta.json")]
+                have = {n[:-4] for n in names if n.endswith(".rec")}
+        except Exception:                                    # noqa: BLE001
+            return {}
+        return {m["id"]: m for m in _side_by_side(read, files) if m.get("id") in have and m.get("updated")}
 
     def tombs(self) -> dict:
         out = {}
@@ -527,13 +544,10 @@ class Archive:
                 folder = self.root / _safe_name(account_key) / stamp
                 folder.mkdir(parents=True, exist_ok=True)
                 files = files or {}
-                if files.get("acc_csv"):
-                    _atomic_write(folder / "ACC.csv", files["acc_csv"])
-                if files.get("loc_csv"):
-                    _atomic_write(folder / "LOC.csv", files["loc_csv"])
-                for name, obj in (("inputs.json", inputs), ("run.json", run), ("results.json", results)):
-                    if obj is not None:
-                        _atomic_write(folder / name, json.dumps(_enc(obj), indent=1))
+                todo = [(n, files[k]) for n, k in (("ACC.csv", "acc_csv"), ("LOC.csv", "loc_csv")) if files.get(k)]
+                todo += [(n, json.dumps(_enc(o), indent=1)) for n, o in (("inputs.json", inputs), ("run.json", run), ("results.json", results))
+                         if o is not None]
+                _side_by_side(lambda nd: _atomic_write(folder / nd[0], nd[1]), todo)
                 m = dict(meta or {})
                 m.update({"account_key": account_key, "run_stamp": stamp, "saved": now_iso(),
                           "location": "shared" if self.on_share else "local"})
@@ -783,8 +797,8 @@ class Store:
             res["error"] = "account not found in the library"
             return res
         archive.ensure()
-        for name, v in archive.vaults():
-            ok, msg = v.write(row)
+        vaults, packed = archive.vaults(), Vault.pack_row(row)
+        for (name, v), (ok, msg) in zip(vaults, _side_by_side(lambda nv: nv[1].write(row, packed), vaults)):
             if name == "shared":
                 res["shared"] = ok
             elif ok:
@@ -807,8 +821,9 @@ class Store:
             vaults = archive.vaults()
             by_name = dict(vaults)
             db = {r["id"]: r for r in self.list() if not only or r["id"] == only}
-            vm = {n: v.metas(only) for n, v in vaults}
-            vt = {n: v.tombs() for n, v in vaults}
+            looked = _side_by_side(lambda nv: (nv[1].metas(only), nv[1].tombs()), vaults)
+            vm = {n: got[0] for (n, _v), got in zip(vaults, looked)}
+            vt = {n: got[1] for (n, _v), got in zip(vaults, looked)}
             tombs = {}
             for t_ in vt.values():
                 for i, t in t_.items():
@@ -869,6 +884,8 @@ class Store:
             for i, cur in db.items():
                 where = [n for n in vm if i in vm[n] and (vm[n][i]["updated"] or "") >= (cur["updated"] or "")]
                 rep["state"][i] = "shared" if "shared" in where else ("local" if where else "none")
+            if not only:
+                rep["counts"] = {n: len(m) for n, m in vm.items()}
         except Exception as exc:                             # noqa: BLE001
             rep["errors"].append(f"{type(exc).__name__}: {exc}")
         return rep

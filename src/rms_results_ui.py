@@ -36,60 +36,6 @@ MMI_ORDER = ["Extreme", "Violent", "Severe", "Very Strong", "Strong", "Moderate"
 PERSP_LABEL = {"GR": "Gross (GR)", "GU": "Ground-up (GU)", "RL": "RL"}
 C_BLUE, C_GREEN, C_ORANGE, C_RED = "#00183E", "#2E7D5B", "#B7791F", "#B23A48"
 
-_CSS = """
-.rms-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;
- padding:2px 0 16px;margin:2px 0 16px;border-bottom:1px solid #E3E9EF}
-.rms-eyebrow{font-size:.85rem;color:#5C6B83}
-.rms-title{font-size:2rem;font-weight:300;letter-spacing:-.02em;line-height:1.2;margin-top:2px;color:#00183E}
-.rms-meta{font-size:.86rem;color:#5C6B83;margin-top:4px}
-.rms-pill{display:inline-block;border:1px solid rgba(128,128,128,.4);border-radius:4px;padding:2px 9px;
- font-size:.72rem;margin:2px 0 2px 6px;letter-spacing:.02em;opacity:.85}
-.rms-pill.ok{border-color:#2E7D5B;color:#2E7D5B;opacity:1;font-weight:600}
-.rms-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
-.rms-chip{border:1px solid #E3E9EF;background:#F6F8FB;border-radius:4px;padding:6px 12px;font-size:.82rem;line-height:1.4}
-.rms-chip b{font-weight:500;color:#5C6B83}
-.rms-chip.good{border-left:3px solid #2E7D5B}
-.rms-chip.bad{border-left:3px solid #B23A48}
-.rms-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:6px 0 14px}
-.rms-kpi{background:#fff;border:1px solid #E3E9EF;border-radius:8px;padding:14px 16px}
-.rms-kpi .k{display:flex;align-items:center;gap:7px;font-size:.84rem;color:#5C6B83}
-.rms-kpi .k i{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
-.rms-kpi .v{font-size:1.75rem;font-weight:300;letter-spacing:-.02em;line-height:1.25;margin:4px 0 2px;color:#00183E;font-variant-numeric:tabular-nums}
-.rms-kpi .s{font-size:.8rem;color:#5C6B83}
-.rms-kpis.big{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin:8px 0 10px}
-.rms-kpis.big .rms-kpi{padding:16px 22px}
-.rms-kpis.big .v{font-size:2.3rem;line-height:1.15;margin:5px 0}
-.rms-kpis.big .s{font-size:.86rem}
-.rms-say{font-size:1rem;line-height:1.6;margin:4px 0 16px;padding:10px 16px;background:#F6F8FB;border:1px solid #E3E9EF;border-radius:4px;color:#00183E}
-[role="tablist"]{gap:4px;border-bottom:1px solid #E3E9EF}
-[role="tab"]{min-height:2.7rem !important;padding:0 1rem !important}
-[role="tab"], [role="tab"] *{font-size:.95rem !important;font-weight:450 !important}
-[role="tab"][aria-selected="true"], [role="tab"][aria-selected="true"] *{color:#00183E !important;font-weight:500 !important}
-[data-baseweb="tab-highlight"]{background-color:#00183E !important;height:2px !important}
-.rms-sec{font-size:1.1rem;font-weight:400;margin:24px 0 8px;color:#00183E}
-.rms-sec span{font-weight:400;font-size:.84rem;color:#5C6B83;margin-left:10px}
-.rms-tw{overflow-x:auto;border:1px solid #E3E9EF;border-radius:8px;margin-bottom:12px}
-table.rms-tbl{border-collapse:collapse;width:100%;font-size:.9rem;margin:0}
-table.rms-tbl th{font-weight:500;font-size:.8rem;color:#384B68;padding:9px 12px;
- white-space:nowrap;background:#F6F8FB;border-bottom:1px solid #E3E9EF;
- border-top:none;border-left:none;border-right:none}
-table.rms-tbl td{padding:8px 12px;border-bottom:1px solid #EEF2F7;white-space:nowrap;
- border-top:none;border-left:none;border-right:none}
-table.rms-tbl tr:last-child td{border-bottom:none}
-table.rms-tbl .l{text-align:left}
-table.rms-tbl .r{text-align:right;font-variant-numeric:tabular-nums}
-table.rms-tbl td.l{white-space:normal;min-width:90px}
-table.rms-tbl tr.tot td{font-weight:600;background:#F6F8FB;border-top:1px solid #E3E9EF}
-table.rms-tbl tr.hl td{background:#EEF2F7;font-weight:600}
-table.rms-tbl tr.dim td{opacity:.4}
-.b{font-weight:750}.pos{color:#B23A48;font-weight:600}.neg{color:#2E7D5B;font-weight:600}.mut{opacity:.55}
-.tag{display:inline-block;padding:1px 8px;border-radius:3px;font-weight:600;font-size:.76rem;line-height:1.4}
-.t-red{background:rgba(178,58,72,.16);color:#B23A48}
-.t-amber{background:rgba(183,121,31,.18);color:#B7791F}
-.t-green{background:rgba(46,125,91,.16);color:#2E7D5B}
-.t-pink{background:rgba(160,80,140,.18);color:#A0508C}
-.rms-note{font-size:.8rem;opacity:.7;margin:-4px 0 10px}
-"""
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +118,7 @@ def _md(html: str) -> None:
 def _chart(c) -> None:
     if alt is None or c is None:
         return
+    c = c.properties(padding={"left": 14, "right": 22, "top": 8, "bottom": 6})          # room inside the card (padding in CSS would cut the chart off)
     try:
         st.altair_chart(c, width="stretch")
     except TypeError:                                              # older Streamlit
@@ -478,10 +425,10 @@ def _exposure_tab(bundle, compact):
     big = max(locs, key=lambda d: _n(d.get("Location TIV")))
     _md(_kpis([
         ("Total TIV", _fmt(tiv, compact), "all locations", C_BLUE),
-        ("Locations", f"{len(locs):,}", "in the EDM submission", C_GREEN),
-        ("Average TIV", _fmt(tiv / len(locs), compact), "per location", C_ORANGE),
+        ("Locations", f"{len(locs):,}", "in the EDM submission", C_BLUE),
+        ("Average TIV", _fmt(tiv / len(locs), compact), "per location", C_BLUE),
         ("Largest location", _fmt(big.get("Location TIV"), compact),
-         _e(f"{big.get('Street Address') or ''}, {big.get('City') or ''}".strip(", ")), C_RED)]))
+         _e(f"{big.get('Street Address') or ''}, {big.get('City') or ''}".strip(", ")), C_BLUE)]))
     c = st.columns(3)
     with c[0]:
         r, _, _ = breakdown_data(_category_rows(locs, "Geocoding Resolution"), RESOLUTION_ORDER)
@@ -672,49 +619,44 @@ def render_results(state, edm_name="", saved_note="", ns=""):
                   f'<span class="rms-pill">Group {_e(mi["group_id"])}</span>']
     sub = " &nbsp;·&nbsp; ".join(_e(x) for x in (qd.get("peril"), qd.get("currencyCode"), edm_name,
                                                  saved_note or state.get("pulled_at")) if x)
-    _md(f'<div class="rms-head"><div><div class="rms-eyebrow">Results &nbsp;·&nbsp; layer {_e(state["layer"])}</div>'
-        f'<div class="rms-meta">{sub}</div></div><div>{"".join(pills)}</div></div>')
+    _md(f'<div class="rms-head"><div class="rms-meta">Layer {_e(state["layer"])} &nbsp;·&nbsp; {sub}</div><div>{"".join(pills)}</div></div>')
 
     persps = [p for p in ("GR", "GU", "RL") if _ep(qd, p, "OEP") is not None and
               (not mi or (_ep(mi["portfolio"], p, "OEP") is not None and _ep(mi["grouped"], p, "OEP") is not None))]
     if not persps:
         persps = ["GR"]
-    ctl_row = st.container()
-    with st.expander(f"View options  (default: Gross · OEP · 1 in {TARGET_RP})", expanded=False):
-        c1, c2, c3, c4 = st.columns([1.4, 1, 1.2, 1.4])
-        persp = c1.radio("Perspective", persps, horizontal=True, key=f"res_persp{ns}",
+    cA, cV, cB = st.columns([3.4, 1.5, 1.5], vertical_alignment="bottom")
+    with cV.popover("View options", width="stretch"):
+        persp = st.radio("Perspective", persps, horizontal=True, key=f"res_persp{ns}",
                          format_func=lambda x: PERSP_LABEL.get(x, x))
-        ept = c2.radio("EP type", ["OEP", "AEP"], horizontal=True, key=f"res_ept{ns}")
-        rp = c3.selectbox("Return period", RP_LIST, index=RP_LIST.index(TARGET_RP), key=f"res_rp{ns}",
+        ept = st.radio("EP type", ["OEP", "AEP"], horizontal=True, key=f"res_ept{ns}")
+        rp = st.selectbox("Return period", RP_LIST, index=RP_LIST.index(TARGET_RP), key=f"res_rp{ns}",
                           format_func=lambda x: f"1 in {x:,}")
-        units = c4.radio("Numbers", ["Full", "Compact (K/M/B)"], index=1, horizontal=True, key=f"res_units{ns}")
+        units = st.radio("Numbers", ["Full", "Compact (K/M/B)"], index=1, horizontal=True, key=f"res_units{ns}")
     compact = units != "Full"
     cur = qd.get("currencyCode") or "USD"
-    with ctl_row:
-        cA, cB = st.columns([3, 2])
-        mode = cA.radio("Marginal impact shown as", ["pct", "usd"], horizontal=True, key=f"res_mode{ns}",
-                        format_func=lambda x: "% of in-force loss" if x == "pct" else "Currency amount")
-        pdf_bytes, pdf_err = None, ""
-        if build_report_pdf is None:
-            pdf_err = "PDF module not loaded"
-        else:
-            try:
-                pdf_bytes = build_report_pdf(state, persp, ept, rp, mode, compact, edm_name)
-            except Exception as exc:                                    # noqa: BLE001
-                pdf_err = f"{type(exc).__name__}: {exc}"
-        with cB:
-            st.markdown('<div style="height:1.6rem"></div>', unsafe_allow_html=True)
-            if pdf_bytes:
-                st.download_button("Download PDF report", data=pdf_bytes, width="stretch", key=f"dl_pdf_top{ns}",
-                                   file_name=f"{state.get('account_key') or 'report'}_REPORT_{datetime.now():%Y%m%d_%H%M%S}.pdf",
-                                   mime="application/pdf")
-            else:
-                st.caption(f"PDF unavailable ({pdf_err})")
+    mode = cA.radio("Marginal impact shown as", ["pct", "usd"], horizontal=True, key=f"res_mode{ns}",
+                    format_func=lambda x: "% of in-force loss" if x == "pct" else "Currency amount")
+    pdf_bytes, pdf_err = None, ""
+    if build_report_pdf is None:
+        pdf_err = "PDF module not loaded"
+    else:
+        try:
+            pdf_bytes = build_report_pdf(state, persp, ept, rp, mode, compact, edm_name)
+        except Exception as exc:                                        # noqa: BLE001
+            pdf_err = f"{type(exc).__name__}: {exc}"
+    if pdf_bytes:
+        cB.download_button("Download PDF report", data=pdf_bytes, width="stretch", key=f"dl_pdf_top{ns}", type="primary",
+                           file_name=f"{state.get('account_key') or 'report'}_REPORT_{datetime.now():%Y%m%d_%H%M%S}.pdf",
+                           mime="application/pdf")
+    else:
+        cB.caption(f"PDF unavailable ({pdf_err})")
 
     k = RP_LIST.index(rp)
     q = _ep(qd, persp, ept) or [0.0] * len(RP_LIST)
     qpp = _stat(qd, persp)[0]
-    big = [("Quote AAL", _fmt(qpp, compact), f"average annual loss of this quote on its own · {persp}", C_BLUE)]
+    big = [("Quote AAL", _fmt(qpp, compact), f"average annual loss, on its own · {persp}", C_BLUE),
+           (f"Quote 1 in {rp:,}", _fmt(q[k], compact), f"{ept} loss, on its own · {persp}", C_BLUE)]
     mini, say = [], ""
     p = g = None
     if mi:
@@ -726,11 +668,11 @@ def render_results(state, edm_name="", saved_note="", ns=""):
         sgn_cls = "pos" if m > 0 else "neg" if m < 0 else ""
         if mode == "pct":
             val = pct if pct else "n/a"
-            sub_ = f"{cur} {_fmt(m, compact)} added to the in-force 1-in-{rp:,} {ept} loss"
+            sub_ = f"{cur} {_fmt(m, compact)} added to the in-force {ept} loss"
         else:
             val = _fmt(m, compact)
-            sub_ = (f"{pct} of the in-force 1-in-{rp:,} {ept} loss" if pct else "in-force loss is zero at this return period")
-        big.append((f"Marginal impact · 1 in {rp:,} {ept}", f'<span class="{sgn_cls}">{val}</span>', sub_,
+            sub_ = (f"{pct} of the in-force {ept} loss" if pct else "in-force loss is zero at this return period")
+        big.append((f"Marginal impact, 1 in {rp:,}", f'<span class="{sgn_cls}">{val}</span>', sub_,
                     C_RED if m > 0 else C_GREEN))
         mini = [(f"In-force 1 in {rp:,}", _fmt(p[k], compact)), ("With this quote", _fmt(g[k], compact))]
         if ppp is not None and gpp is not None:
@@ -738,8 +680,6 @@ def render_results(state, edm_name="", saved_note="", ns=""):
         say = (f"Writing this quote adds <b>{cur} {_fmt(qpp, compact)}</b> a year in expected loss (AAL) and "
                f"<b>{cur} {_fmt(m, compact)}</b> to the 1-in-{rp:,} {ept} loss"
                + (f" ({pct} of the in-force)." if pct else "."))
-    else:
-        big.append((f"Quote · 1 in {rp:,} {ept}", _fmt(q[k], compact), "standalone", C_ORANGE))
     locs = bundle.get("locations") or []
     if locs:
         mini.append(("Locations", f'{len(locs):,} · TIV {_fmt(sum(_n(d.get("Location TIV")) for d in locs), True)}'))
@@ -749,9 +689,10 @@ def render_results(state, edm_name="", saved_note="", ns=""):
     if mini:
         _md('<div class="rms-chips">' + "".join(_chip(a_, b_) for a_, b_ in mini) + "</div>")
 
-    tabs = st.tabs(["01 Summary", "02 EP", "03 Marginal Impact", "04 Detail", "05 Export"])
+    tabs = st.tabs(["Exposure", "EP curve", "Marginal impact", "Hazard and detail", "Export"])
     with tabs[0]:
-        _summary_results(qd, mi, persp, ept, compact, cur, mode)
+        if rp != SUMMARY_RP:                                          # the 1 in 250 is always shown: here when the figures above use another
+            _summary_results(qd, mi, persp, ept, compact, cur, mode)
         _exposure_tab(bundle, compact)
     with tabs[1]:
         _md(_sec("Exceedance probability", f"{persp} · {cur}"))
@@ -813,7 +754,6 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
     show_options=False (the other layers) reuses the options set on the first layer's panel."""
     SK, EK = f"res_state{ns}", f"res_error{ns}"
     ss_ = st.session_state
-    st.markdown(f"<style>{_CSS}</style>", unsafe_allow_html=True)
     rd_key = (risk_api_key or "").strip()
     li_key = (li_api_key or "").strip()
     inforce_id = (inforce_id or "").strip()
@@ -847,10 +787,10 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
     _md('<div class="rms-chips">'
         + _chip("Quote analysis" + (f" - {_e(layer_label)}" if layer_label else ""),
                 (_e(quote_hint) if quote_hint else f"found automatically<br>{_e(job['edm_name'])}"), None)
-        + _chip("In-force portfolio (marginal impact compares against this)",
+        + _chip("In-force portfolio",
                 (f"{_e(inforce_desc or inforce_id)}" if inforce_id else "not set - open the In-force portfolio page"),
                 True if inforce_id else (False if run_mi else None))
-        + _chip("Grouping key", "set" if has_group_key else "missing - set GROUPING_API_KEY (Connect Vars tab)",
+        + _chip("Grouping key", "set" if has_group_key else "missing",
                 True if has_group_key else (False if run_mi else None))
         + (_chip("Location Intelligence key", "set" if li_key else "missing - needed for hazard lookups",
                  True if li_key else False) if (run_loc and run_haz) else "")
@@ -879,6 +819,7 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
         def _log(msg):
             pull_log.append(msg)
             box.write(msg)
+        ctx["progress"] = lambda done, total: box.update(label=f"Looking up locations: {done:,} of {total:,}") if total else None
         try:
             new_state = pull_quote_stage(Http(verify), creds, ctx, log=_log)
             new_state.update(log=pull_log, creds=creds, verify=verify, account_key=acct,

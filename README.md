@@ -1,11 +1,24 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.10
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.0
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
 
+## New in v22.0 - new look, and much less waiting
+
+* **Look:** the same design as RMS Controller. One header with lamps for the in-force portfolio, the keys and storage; a menu that stays in view;
+  steps that turn green as they are done; shorter text. All of it is in `src/anv_style.py`. Movement is off for anyone whose computer asks for less.
+* **Results:** the three headline figures, then the detail. They are shown once (they used to be repeated on the Summary tab); notes, email and
+  the marginal impact details are underneath.
+* **Side by side instead of one at a time:** addresses are geocoded 8 at once, results and hazards are read 10 locations at once, and the parts of a
+  pull that do not depend on each other run together. Buildings at the same point are asked about once. If RMS says "too many requests" (429) the
+  calls wait as long as it asks and carry on. The numbers are the same as before: `tests/` checks that.
+  To slow it down, change `GEOCODE_WORKERS` in `src/app.py` and `PULL_WORKERS` in `src/rms_results.py`.
+* **Fewer connections and less disk:** connections to RMS stay open between clicks; the shared folder is read side by side; the library backup is
+  only made when you press **Prepare a backup**.
+
 ## New in v21.10
 
-* The storage warnings are folded into **Storage notes**. A save that fails is still shown in full.
+* The storage warnings are folded into **Storage notes** (v22: **Storage**, on the Accounts page). A save that fails is still shown in full.
 * Step 2 no longer warns when `GEOLOCCODE` / `GEOCONFIDENCE` are blank; the locations table shows which rows have them.
 
 ## New in v21.9
@@ -64,14 +77,15 @@ resolution, soil, liquefaction, landslide and MMI per location).
 `streamlit_app.py` is **generated**: do not edit it. The code lives in `src/`:
 
 * `src/app.py` - the app (pages, RMS import / analysis / geocode clients, settings, email).
-* `src/<module>.py` - the helper modules (`anv_ref`, `rms_preflight`, `rms_results`, `anv_rms`, `anv_layers`, `rms_workbook`,
+* `src/<module>.py` - the helper modules (`anv_ref`, `anv_style`, `rms_preflight`, `rms_results`, `anv_rms`, `anv_layers`, `rms_workbook`,
   `rms_pdf`, `anv_store`, `anv_locations`, `anv_geo`, `anv_geomap`, `rms_results_ui`, `anv_ui`).
 
 `python build.py` compresses each module into `streamlit_app.py`, so only that one file needs uploading. Run it after every change
 and commit `src/` and `streamlit_app.py` together; `python build.py --check` fails if they are out of step. A new module must be
 added to `MODULES` in `build.py`, after any module it imports.
 
-To try changes locally without building: `streamlit run src/app.py`.
+To try changes locally without building: `streamlit run src/app.py`. To test: `python -m pytest -q tests` (a made-up RMS; nothing leaves the
+computer). The build also refreshes the checksums in `manifest.json`.
 
 ## Deploying
 Run `python build.py`, then upload `streamlit_app.py`, `README.md` and `.streamlit/config.toml` (the theme; the entrypoint in

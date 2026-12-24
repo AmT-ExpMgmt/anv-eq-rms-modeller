@@ -2,7 +2,7 @@
 """
 build.py - writes the single-file app (streamlit_app.py) from the sources in src/.
 
-    python build.py            rebuild streamlit_app.py
+    python build.py            rebuild streamlit_app.py and refresh the checksums in manifest.json
     python build.py --check    exit 1 if streamlit_app.py is out of date with src/ (nothing is written)
 
 Edit the files in src/, never streamlit_app.py: it is generated. src/app.py is the app itself; every module in
@@ -17,7 +17,10 @@ For local development you can also run the sources directly, with nothing embedd
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
+import hashlib
+import json
 import sys
 import zlib
 from pathlib import Path
@@ -31,6 +34,7 @@ OUT = ROOT / "streamlit_app.py"
 # listed before it.
 MODULES = [
     "anv_ref",
+    "anv_style",
     "rms_preflight",
     "rms_results",
     "anv_rms",
@@ -74,6 +78,27 @@ def build() -> str:
     return app.replace(PLACEHOLDER, "_BUNDLED_MODULES = [\n" + "".join(entries) + "]\n")
 
 
+def _plain(text: str) -> tuple:
+    """(app, {module: source}) of a built file. Compared instead of the text, because Python versions compress the same source differently."""
+    start = text.index("_BUNDLED_MODULES = [")
+    end = text.index("\n]\n", start) + 3
+    entries = ast.literal_eval(text[start + len("_BUNDLED_MODULES = "):end].strip())
+    return text[:start] + text[end:], {name: zlib.decompress(base64.b64decode(blob)) for name, blob in entries}
+
+
+def _manifest() -> None:
+    """Refresh the file checksums in manifest.json (Posit Connect reads it)."""
+    path = ROOT / "manifest.json"
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    for name, info in data.get("files", {}).items():
+        info["checksum"] = hashlib.md5((ROOT / name).read_bytes()).hexdigest()
+    fresh = json.dumps(data, indent=2) + ("\n" if text.endswith("\n") else "")
+    if fresh != text:
+        path.write_text(fresh, encoding="utf-8", newline="")
+        print("Updated the checksums in manifest.json.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="only check that streamlit_app.py is up to date")
@@ -83,16 +108,17 @@ def main() -> None:
     current = OUT.read_text(encoding="utf-8") if OUT.exists() else None
 
     if args.check:
-        if result != current:
+        if current is None or _plain(result) != _plain(current):
             sys.exit("streamlit_app.py is out of date with src/: run  python build.py")
         print("streamlit_app.py is up to date.")
         return
 
-    if result == current:
+    if current is not None and _plain(result) == _plain(current):
         print("streamlit_app.py is already up to date.")
-        return
-    OUT.write_text(result, encoding="utf-8", newline="")
-    print(f"Wrote {OUT.name} ({len(result):,} bytes, {len(MODULES)} modules).")
+    else:
+        OUT.write_text(result, encoding="utf-8", newline="")
+        print(f"Wrote {OUT.name} ({len(result):,} bytes, {len(MODULES)} modules).")
+    _manifest()
 
 
 if __name__ == "__main__":

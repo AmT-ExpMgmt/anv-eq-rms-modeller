@@ -24,10 +24,10 @@
       "checksum": "86d3f3a95c324c9479bd8986968f4327"
     },
     "README.md": {
-      "checksum": "c67d2702b6f96e3805b66167c98a4514"
+      "checksum": "5ac73a75fe52817cf35fde9b31c90109"
     },
     "streamlit_app.py": {
-      "checksum": "7a127fb791862fdf5a05a308e62f68bb"
+      "checksum": "e05c476af5875a2349f41d33cf090a58"
     },
     ".streamlit/config.toml": {
       "checksum": "2b07b556d7b131f122c02f0a51affdbb"

@@ -13,11 +13,14 @@ mode), and an idempotent grouping step (an existing MarginalImpact group is reus
 from __future__ import annotations
 
 import json
+import random
 import re
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime
+from http.cookiejar import DefaultCookiePolicy
 from typing import Callable, NamedTuple
 from urllib.parse import quote
 
@@ -30,6 +33,7 @@ RESP_SNIPPET_LEN = 300
 RDS_API_LIMIT = 1000
 TOPLOC_LIMIT = 10
 LOC_PAGE_LIMIT = 1000
+PULL_WORKERS = 10                      # locations looked up side by side (RMS answers 429 if that is too many: the calls wait and retry)
 SCAN_PAGES = 50
 SCAN_PAGE_SIZE = 100
 GROUP_NAME_MAXLEN = 64
@@ -149,15 +153,41 @@ class Resp(NamedTuple):
     headers: dict
 
 
+_ADAPTER = None
+_ADAPTER_LOCK = threading.Lock()
+
+
+def shared_session(verify: bool = True) -> requests.Session:
+    """A new session (its own headers, no cookies kept) on ONE shared pool of open connections, so a click does not have to connect to
+    RMS from scratch. Keys go in headers, never in the pool."""
+    global _ADAPTER
+    with _ADAPTER_LOCK:
+        if _ADAPTER is None:
+            _ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+    s = requests.Session()
+    s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    s.mount("https://", _ADAPTER)
+    s.mount("http://", _ADAPTER)
+    s.verify = verify
+    return s
+
+
+def retry_wait(attempt: int, headers=None, cap: float = 15.0) -> float:
+    """Seconds to wait before trying again: what the server asks for (Retry-After), else 2, 4, 8... with a little jitter so parallel
+    requests that were all told 'too many' do not come back together."""
+    try:
+        asked = float((headers or {}).get("Retry-After") or 0)
+    except (TypeError, ValueError):
+        asked = 0.0
+    return min(cap, max(asked, 2.0 ** (attempt + 1))) + random.uniform(0, 0.75)
+
+
 class Http:
-    """Thin requests wrapper. One instance per run; thread-safe for simple GET/POST."""
+    """Thin requests wrapper; thread-safe for simple GET/POST."""
 
     def __init__(self, verify: bool = True):
         self.verify = verify
-        self.s = requests.Session()
-        ad = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-        self.s.mount("https://", ad)
-        self.s.mount("http://", ad)
+        self.s = shared_session(verify)
         if not verify:
             try:
                 import urllib3
@@ -171,19 +201,25 @@ class Http:
             h["Content-Type"] = "application/json"
         if headers:
             h.update(headers)
-        last = ""
-        for attempt in range(retries):
+        last, attempt, busy = "", 0, 0
+        while attempt < retries:
             try:
                 r = self.s.request(method, url, headers=h, timeout=timeout, verify=self.verify,
                                    data=(body.encode("utf-8") if isinstance(body, str) else body))
-                if r.status_code in (429, 502, 503, 504) and attempt < retries - 1:
-                    time.sleep(min(2 ** (attempt + 1), 10))
+                if r.status_code == 429 and busy < 5:                    # "too many requests": wait as asked, then carry on
+                    time.sleep(retry_wait(busy, r.headers))
+                    busy += 1
+                    continue
+                if r.status_code in (502, 503, 504) and attempt < retries - 1:
+                    time.sleep(retry_wait(attempt, r.headers, 10))
+                    attempt += 1
                     continue
                 return Resp(r.status_code, r.text, dict(r.headers))
             except requests.RequestException as exc:
                 last = str(exc)
                 if attempt < retries - 1:
                     time.sleep(min(2 ** (attempt + 1), 10))
+                attempt += 1
         return Resp(0, f"{method} error: {last}", {})
 
     def get(self, url, key, headers=None):
@@ -1073,8 +1109,9 @@ def _fema_zone(j) -> str:
     return "Error"
 
 
-def hazard_lookups(http: Http, c: Creds, row: list) -> dict:
-    """LH_AddHazardsForRowRange for ONE row (37-col list). -> {hazard header: value}."""
+def hazard_lookups(http: Http, c: Creds, row: list, memo: dict | None = None) -> dict:
+    """LH_AddHazardsForRowRange for ONE row (37-col list). -> {hazard header: value}.
+    memo: answers already received in this pull. Buildings at the same point are asked about once."""
     out = {h: None for h in HAZARD_HEADERS}
     # Every location in this app is US. A blank country (RMS did not fill it, e.g. its geocode was skipped because
     # coordinates were sent) still gets its hazard looked up; only a location RMS says is outside the US is skipped.
@@ -1098,8 +1135,14 @@ def hazard_lookups(http: Http, c: Creds, row: list) -> dict:
         addr["admin1Code"] = code
 
     def post(path, body):
-        r = http.post(f"{base}/{path}/latest", key, json.dumps(body))
-        return _json(r.text)
+        q = json.dumps(body)
+        if memo is not None and (path, q) in memo:
+            return memo[(path, q)]
+        r = http.post(f"{base}/{path}/latest", key, q)
+        ans = _json(r.text)
+        if memo is not None and r.status == 200:
+            memo[(path, q)] = ans
+        return ans
 
     j = post("na_eq_hazard", {"location": {"address": addr}})
     if isinstance(j, dict):
@@ -1154,7 +1197,8 @@ def hazard_lookups(http: Http, c: Creds, row: list) -> dict:
 
 def pull_locations_and_hazards(http: Http, c: Creds, exposure_id: str, account: str,
                                loc_fallback: dict | None = None, do_hazard: bool = True,
-                               all_locs: list | None = None, log: Log = _noop, workers: int = 4):
+                               all_locs: list | None = None, log: Log = _noop, workers: int = PULL_WORKERS,
+                               count: dict | None = None):
     """-> (rows [dict header->value], map_rows). Only the highest accountId is kept (VBA maxAcct)."""
     loc_fallback = loc_fallback or {}
     if all_locs is None:
@@ -1175,13 +1219,22 @@ def pull_locations_and_hazards(http: Http, c: Creds, exposure_id: str, account: 
         r = http.get(f"{riskdata_base(c)}/exposures/{exposure_id}/locations/{lid}", c.riskdata_key)
         return _json(r.text) if r.status == 200 else None
 
+    memo: dict = {}
+
+    count = {} if count is None else count
+    count.update(done=0, total=len(keep))
+    lock = threading.Lock()
+
+    def one(lw):                                   # a location's values, then its hazards; locations side by side
+        r37 = build_location_row(lw, detail_for(lw), account, loc_fallback)
+        haz_ = hazard_lookups(http, c, r37, memo) if do_hazard else dict.fromkeys(HAZARD_HEADERS)
+        with lock:
+            count["done"] += 1
+        return r37, haz_
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        details = list(pool.map(detail_for, keep))
-    rows37 = [build_location_row(lw, d, account, loc_fallback) for lw, d in zip(keep, details)]
-    haz = [dict.fromkeys(HAZARD_HEADERS)] * len(rows37)
-    if do_hazard and rows37:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            haz = list(pool.map(lambda r: hazard_lookups(http, c, r), rows37))
+        done = list(pool.map(one, keep))
+    rows37, haz = [d[0] for d in done], [d[1] for d in done]
     rows = []
     for r37, h in zip(rows37, haz):
         d = dict(zip(LOC_HEADERS, r37))
@@ -1530,6 +1583,22 @@ def _finalize_group(http: Http, c: Creds, state: dict, gid: str) -> str:
     return "ok"
 
 
+def _inforce_part(http: Http, c: Creds, ctx: dict, qid: str, log: Log) -> tuple:
+    """The in-force portfolio analysis. -> (analysisId, its data, what went wrong)."""
+    try:
+        pid = resolve_inforce_analysis(http, c, ctx.get("inforce_id") or ctx.get("inforce_long_id")
+                                       or ctx.get("inforce_app_id") or "", log)["analysisId"]
+        if pid == qid:
+            raise RuntimeError("The in-force portfolio and the quote are the SAME analysis - check the in-force "
+                               "portfolio choice on the In-force portfolio page.")
+        pdata = fetch_analysis_data(http, c, pid)
+        if pdata is None:
+            raise RuntimeError(f"Could not fetch EP/stats for the in-force portfolio analysis {pid}.")
+        return pid, pdata, ""
+    except RuntimeError as exc:
+        return "", None, str(exc)
+
+
 def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
     """Everything that does NOT depend on the grouping job. Returns the state for the grouping stage."""
     bundle = new_bundle()
@@ -1537,52 +1606,76 @@ def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
                                ctx.get("workflow_text", ""), ctx.get("manual_quote_id", ""), log)
     qid = q["analysisId"]
     log(f"Quote (EQ) analysisId = {qid}")
-    qdata = fetch_analysis_data(http, c, qid)
-    if qdata is None:
-        raise RuntimeError(f"Could not fetch analysis meta for analysisId {qid}.")
-    layer = extract_layer(qdata["analysisName"]) if "PORTFOLIO:" in qdata["analysisName"].upper() \
-        else ctx["account_key"]
-    qdata["layer"] = layer
-    bundle["analyses"].append({"data": {k: qdata[k] for k in qdata if k not in ("epDict", "statsDict")} | {
-        "epDict": {k: v for k, v in qdata["epDict"].items() if k.startswith(("GU_", "GR_"))},
-        "statsDict": {k: v for k, v in qdata["statsDict"].items() if k in ("GU", "GR")}},
-        "layer": layer, "grouping_id": None})
-    bundle["meta_rows"].append(meta_row(qdata))
-    log(f"EP + stats pulled for layer {layer}")
+    # Everything that does not wait for something else is asked for at the same time. `log` writes to the page, so a
+    # part running on another thread keeps its messages (`said`) and they are written out here, in the usual order.
+    want_locs, want_top = bool(ctx.get("run_locations")), bool(ctx.get("run_toploc"))
+    said: dict = {"locs": [], "top": [], "rows": [], "inforce": []}
+    count: dict = {}
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
+        f_q = pool.submit(fetch_analysis_data, http, c, qid)
+        f_locs = pool.submit(fetch_all_locations, http, c, ctx["exposure_id"], said["locs"].append) if want_locs or want_top else None
+        f_top = pool.submit(lambda: pull_top_locations(http, c, qid, ctx["account_key"], ctx["exposure_id"], bundle["toploc_dbg"],
+                                                       f_locs.result(), said["top"].append)) if want_top else None
+        f_rows = pool.submit(lambda: pull_locations_and_hazards(
+            http, c, ctx["exposure_id"], ctx["account_key"], ctx.get("loc_fallback"), ctx.get("run_hazard", True),
+            f_locs.result(), said["rows"].append, count=count)) if want_locs else None
+        f_in = pool.submit(_inforce_part, http, c, ctx, qid, said["inforce"].append) if ctx.get("run_mi") else None
 
-    app_id = q.get("appAnalysisId") or qdata.get("appAnalysisId") or ""
-    layer_rds, rds = pull_rds(http, c, qid, app_id, ctx["account_key"], bundle["rds_dbg"])
-    bundle["rds_cols"][f"{layer_rds}_GR"] = rds
-    log(f"RDS: {len(rds)} event(s) with GR loss > 0")
+        qdata = f_q.result()
+        if qdata is None:
+            raise RuntimeError(f"Could not fetch analysis meta for analysisId {qid}.")
+        layer = extract_layer(qdata["analysisName"]) if "PORTFOLIO:" in qdata["analysisName"].upper() \
+            else ctx["account_key"]
+        qdata["layer"] = layer
+        bundle["analyses"].append({"data": {k: qdata[k] for k in qdata if k not in ("epDict", "statsDict")} | {
+            "epDict": {k: v for k, v in qdata["epDict"].items() if k.startswith(("GU_", "GR_"))},
+            "statsDict": {k: v for k, v in qdata["statsDict"].items() if k in ("GU", "GR")}},
+            "layer": layer, "grouping_id": None})
+        bundle["meta_rows"].append(meta_row(qdata))
+        log(f"EP + stats pulled for layer {layer}")
 
-    all_locs = None
-    if ctx.get("run_toploc") or ctx.get("run_locations"):
-        all_locs = fetch_all_locations(http, c, ctx["exposure_id"], log)
-    if ctx.get("run_toploc"):
-        lyr, rows = pull_top_locations(http, c, qid, ctx["account_key"], ctx["exposure_id"],
-                                       bundle["toploc_dbg"], all_locs, log)
-        bundle["toploc_blocks"].append((lyr, rows))
-        log(f"Top Locations: {len(rows)} row(s)")
-    if ctx.get("run_locations"):
-        rows, mp = pull_locations_and_hazards(http, c, ctx["exposure_id"], ctx["account_key"],
-                                              ctx.get("loc_fallback"), ctx.get("run_hazard", True), all_locs, log)
-        bundle["locations"], bundle["map_rows"] = rows, mp
-        log(f"Locations: {len(rows)} row(s) (hazard lookups {'on' if ctx.get('run_hazard', True) else 'off'})")
+        app_id = q.get("appAnalysisId") or qdata.get("appAnalysisId") or ""
+        layer_rds, rds = pull_rds(http, c, qid, app_id, ctx["account_key"], bundle["rds_dbg"])
+        bundle["rds_cols"][f"{layer_rds}_GR"] = rds
+        log(f"RDS: {len(rds)} event(s) with GR loss > 0")
+
+        if f_locs is not None:
+            n_loc = len(f_locs.result())
+            for m in said["locs"]:
+                log(m)
+            if want_locs:
+                log(f"Looking up {n_loc} location(s)" + (" and their hazards..." if ctx.get("run_hazard", True) else "..."))
+        if f_top is not None:
+            lyr, rows = f_top.result()
+            bundle["toploc_blocks"].append((lyr, rows))
+            for m in said["top"]:
+                log(m)
+            log(f"Top Locations: {len(rows)} row(s)")
+        if f_rows is not None:
+            tick = ctx.get("progress")
+            while tick and not f_rows.done():                    # this thread may touch the page, so it reports for the others
+                tick(count.get("done", 0), count.get("total") or n_loc)
+                wait([f_rows], timeout=0.5)
+            rows, mp = f_rows.result()
+            bundle["locations"], bundle["map_rows"] = rows, mp
+            for m in said["rows"]:
+                log(m)
+            log(f"Locations: {len(rows)} row(s) (hazard lookups {'on' if ctx.get('run_hazard', True) else 'off'})")
+        inforce_got = f_in.result() if f_in is not None else None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     state = {"stage": "done", "bundle": bundle, "layer": layer, "quote_id": qid, "quote_data": qdata,
              "log": [], "group": None, "portfolio_data": None}
 
     if ctx.get("run_mi"):
+        for m in said["inforce"]:
+            log(m)
         try:
-            inforce = resolve_inforce_analysis(http, c, ctx.get("inforce_id") or ctx.get("inforce_long_id")
-                                               or ctx.get("inforce_app_id") or "", log)
-            pid = inforce["analysisId"]
-            if pid == qid:
-                raise RuntimeError("The in-force portfolio and the quote are the SAME analysis - check the in-force "
-                                   "portfolio choice on the In-force portfolio page.")
-            pdata = fetch_analysis_data(http, c, pid)
-            if pdata is None:
-                raise RuntimeError(f"Could not fetch EP/stats for the in-force portfolio analysis {pid}.")
+            pid, pdata, problem = inforce_got
+            if problem:
+                raise RuntimeError(problem)
         except RuntimeError as exc:
             # the quote, locations and hazard results are already in `state` - keep them and say what went wrong
             state["mi_error"] = str(exc)

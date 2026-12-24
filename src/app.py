@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.10 · 24 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.0 · 24 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -13,7 +13,7 @@ PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and result
   In-force:    the monthly in-force portfolio that Marginal Impact compares every quote against
   Settings:    RMS host, the three API keys, analysis settings, connection test
 
-SINGLE-FILE BUILD: the helper modules (anv_ref, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, anv_geo, anv_geomap, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
+SINGLE-FILE BUILD: the helper modules (anv_ref, anv_style, rms_preflight, rms_results, anv_rms, anv_layers, rms_workbook, rms_pdf, anv_store, anv_locations, anv_geo, anv_geomap, rms_results_ui, anv_ui) are embedded below as compressed text and registered as normal Python
 modules at start-up, so ONLY this one file needs uploading.
 
 Keys can live in Streamlit Secrets / environment variables (LI_API_KEY, RISKDATA_API_KEY, GROUPING_API_KEY,
@@ -24,12 +24,14 @@ home directory); every account run is also saved to a timestamped folder under
 signed-in user (Microsoft SSO) with an account summary and attachments.
 """
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import hashlib
 import hmac as hmac_module
 import json
 import os
 import re
+import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -39,7 +41,6 @@ import pandas as pd
 import pydeck as pdk
 import requests
 import streamlit as st
-from requests.adapters import HTTPAdapter
 
 import base64 as _b64
 import hashlib as _hl
@@ -48,8 +49,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.10-quiet-notes"
-BUILD_LABEL = "v21.10 · 24 Dec 2026"
+BUILD_ID = "v22.0-new-look"
+BUILD_LABEL = "v22.0 · 24 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -83,6 +84,13 @@ for _name, _blob in _BUNDLED_MODULES:
 
 TIMEOUT = 60
 MAX_RETRIES = 4
+try:
+    from rms_results import shared_session as _shared_session, retry_wait as _retry_wait
+except Exception:                         # noqa: BLE001  (the results module is optional: see _step6_error)
+    _shared_session = requests.Session
+
+    def _retry_wait(attempt, headers=None, cap=15.0):
+        return min(cap, 2.0 ** (attempt + 1))
 from anv_ref import (LARGE_NUMBER_MAX, US_STATES, STATE_CODE_TO_NAME, STATE_NAME_TO_CODE, CONSTRUCTION, OCCUPANCY,
                      CONSTRUCTION_QUALITY, CONTENTS_DAMAGE, PLAN_IRREGULARITY, SOFT_STORY, VERTICAL_IRREGULARITY,
                      CLADDING_TYPE, SPRINKLER_TYPE, SPRINKLER_LEAKAGE, FRAME_BOLTED, ANCHORING, ENGINEERED_FOUNDATION,
@@ -220,10 +228,7 @@ def find_max_account_id(all_locations):
 class ImportVerifier:
     def __init__(self, host: str, api_key: str, verify: bool = True):
         self.host = host.strip()
-        self.session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=8)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+        self.session = _shared_session()
         clean_key = (api_key or "").strip()
         if clean_key.lower().startswith("bearer "):
             clean_key = clean_key[7:].strip()
@@ -351,10 +356,7 @@ DEFAULT_INFORCE_NAME = "EQShake_SL_AmTrustDIC"
 class RmsAnalysisApi:
     def __init__(self, host: str, api_key: str, verify: bool = True):
         self.host = host.strip()
-        self.session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=8)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+        self.session = _shared_session()
         clean_key = (api_key or "").strip()
         if clean_key.lower().startswith("bearer "):
             clean_key = clean_key[7:].strip()
@@ -448,9 +450,10 @@ class RmsAnalysisApi:
         body = {"country": {"countryScheme": "ISO2A", "countryRmsCode": "US"},
                 "streetAddress": street, "cityName": city, "admin2Name": county, "admin1Code": state_code, "postalCode": postal}
         body = {k: v for k, v in body.items() if v}
-        text, status = "", 0
-        for _ in range(8):
-            for path in self._geocode_unknown:                       # fields RMS has already said it does not know
+        text, status, busy = "", 0, 0
+        for _ in range(10):
+            left = list(self._geocode_unknown)                       # (addresses are looked up side by side: another may add to the list)
+            for path in left:                                        # fields RMS has already said it does not know
                 node, *rest = path.split(".")
                 if not rest:
                     body.pop(node, None)
@@ -460,10 +463,15 @@ class RmsAnalysisApi:
             payload = self._safe_json(text)
             if 200 <= status < 300 and isinstance(payload, (dict, list)):
                 return payload, ""
+            if status == 429 and busy < 4:                           # "too many requests": wait, then ask again
+                time.sleep(_retry_wait(busy, _hdr))
+                busy += 1
+                continue
             bad = re.search(r"recognize the field ([A-Za-z0-9_.]*[A-Za-z0-9_])", text)
-            if status != 400 or not bad or bad.group(1) in self._geocode_unknown:
+            if status != 400 or not bad or bad.group(1) in left:
                 break
-            self._geocode_unknown.append(bad.group(1))               # leave it out and ask again
+            if bad.group(1) not in self._geocode_unknown:
+                self._geocode_unknown.append(bad.group(1))           # leave it out and ask again
         left_out = f" (fields left out: {', '.join(self._geocode_unknown)})" if self._geocode_unknown else ""
         return None, f"Risk Modeler geocode: HTTP {status} - {text[:200]}{left_out}"
 
@@ -587,10 +595,7 @@ class RmsImportApi:
 
     def __init__(self, host: str, api_key: str, verify: bool = True):
         self.host = host.strip()
-        self.session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=8)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+        self.session = _shared_session()
         clean_key = (api_key or "").strip()
         if clean_key.lower().startswith("bearer "):
             clean_key = clean_key[7:].strip()
@@ -943,10 +948,7 @@ class RmsImportApi:
 class GeocodeApi:
     def __init__(self, host, api_key, verify=True):
         self.base_url = f"https://{host}/li"
-        self.session = requests.Session()
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+        self.session = _shared_session()
         clean_key = (api_key or "").strip()
         if clean_key.lower().startswith("bearer "):
             clean_key = clean_key[7:].strip()
@@ -997,7 +999,7 @@ class GeocodeApi:
                     except ValueError:
                         return None, response.status_code, "Invalid JSON response"
                 if response.status_code in (429, 500, 502, 503, 504) and attempt < MAX_RETRIES - 1:
-                    time.sleep(min(2 ** (attempt + 1), 15))
+                    time.sleep(_retry_wait(attempt, response.headers))
                     continue
                 try:
                     detail = response.json()
@@ -1172,33 +1174,66 @@ def build_loc_row(account, loc, loc_number, geocode_fields):
     return row
 
 
-def geocode_and_build(api, account, locations_df, details_api=None):
-    """Single-pass pipeline: geocodes every location with a STREETNAME and builds the matching LOC row.
+GEOCODE_WORKERS = 8                     # addresses looked up side by side
+
+
+def _look_up_addresses(api, locs, details_api, progress=None) -> list:
+    """Geocode every address, several at a time. -> [(payload, status, error, geo_info, geo_note)] in the order given.
+    The first address goes alone: it finds out which fields RMS does not accept, so the others do not each have to.
     details_api (RmsAnalysisApi) supplies the location code and confidence /li/geocode does not return. It never stops the build: the
     error is kept as the note on each location left without them, and after 3 failures in a row it is not called again."""
-    details_fails, details_error = 0, "" if details_api is not None else "no Risk Data key is set"
+    seen = {"fails": 0, "error": "" if details_api is not None else "no Risk Data key is set"}
+    lock = threading.Lock()
+
+    def look_up(loc):
+        street = str(loc.get("STREETNAME", "")).strip()
+        payload, status, error = api.geocode(street, loc.get("CITY", ""), loc.get("COUNTY", ""), loc.get("STATE", ""), loc.get("ZIPCODE", ""))
+        info, note = _geo.geo_info(None), ""
+        lat = payload.get("latitude") if status == 200 and isinstance(payload, dict) else None
+        lon = payload.get("longitude") if status == 200 and isinstance(payload, dict) else None
+        if lat is not None and lon is not None:
+            info = _geo.geo_info(payload)
+            if _geo.missing_details(info):
+                note = seen["error"]
+                if not note:
+                    state = str(payload.get("admin1Code", "")).strip().upper() or str(loc.get("STATE", "")).strip().upper()
+                    details, note = details_api.geocode_address(street, str(loc.get("CITY", "") or ""), str(loc.get("COUNTY", "") or ""),
+                                                                state, str(loc.get("ZIPCODE", "") or ""))
+                    with lock:
+                        seen["fails"] = seen["fails"] + 1 if note else 0
+                        if seen["fails"] >= 3:
+                            seen["error"] = note
+                    note = note or _geo.merge_details(info, details, lat, lon)
+        return payload, status, error, info, note
+
+    if not locs:
+        return []
+    out = [look_up(locs[0])]
+    if progress:
+        progress(1, len(locs))
+    if len(locs) > 1:
+        with ThreadPoolExecutor(max_workers=GEOCODE_WORKERS) as pool:
+            for k, got in enumerate(pool.map(look_up, locs[1:]), start=2):
+                out.append(got)
+                if progress:
+                    progress(k, len(locs))
+    return out
+
+
+def geocode_and_build(api, account, locations_df, details_api=None, progress=None):
+    """Geocodes every location with a STREETNAME (side by side) and builds the matching LOC rows, in the order of the table."""
     preview_rows = []
     loc_rows = []
     ok_count = 0
-    total_count = 0
+    locs = [r for r in locations_df.to_dict("records") if str(r.get("STREETNAME", "")).strip()]
+    total_count = len(locs)
 
-    for _, loc in locations_df.iterrows():
-        street = str(loc.get("STREETNAME", "")).strip()
-        if not street:
-            continue
-        total_count += 1
-        loc_dict = loc.to_dict()
-
-        payload, status, error = api.geocode(
-            street, loc_dict.get("CITY", ""), loc_dict.get("COUNTY", ""),
-            loc_dict.get("STATE", ""), loc_dict.get("ZIPCODE", ""),
-        )
-
+    for loc_dict, (payload, status, error, geo_info, geo_note) in zip(locs, _look_up_addresses(api, locs, details_api, progress)):
+        street = str(loc_dict.get("STREETNAME", "")).strip()
         geocode_fields = {
             "Latitude": None, "Longitude": None, "Resolution Code": None,
             "Resolution Type": "", "State Helper": "", "County Helper": "", "Cresta Zone Helper": "",
         }
-        geo_info, geo_note = _geo.geo_info(None), ""
 
         lat = lon = None
         if status == 200 and isinstance(payload, dict):
@@ -1207,7 +1242,6 @@ def geocode_and_build(api, account, locations_df, details_api=None):
 
         if status == 200 and lat is not None and lon is not None:
             res_code = payload.get("rmsGeoModelResolutionCode")
-            geo_info = _geo.geo_info(payload)
             geocode_fields["Latitude"] = lat
             geocode_fields["Longitude"] = lon
             geocode_fields["Resolution Code"] = res_code
@@ -1217,16 +1251,6 @@ def geocode_and_build(api, account, locations_df, details_api=None):
             state_from_api = str(payload.get("admin1Code", "")).strip().upper()
             geocode_fields["State Helper"] = state_from_api or str(loc_dict.get("STATE", "")).strip().upper()
             ok_count += 1
-            if _geo.missing_details(geo_info):
-                geo_note = details_error
-                if not details_error:
-                    details, geo_note = details_api.geocode_address(
-                        street, str(loc_dict.get("CITY", "") or ""), str(loc_dict.get("COUNTY", "") or ""),
-                        geocode_fields["State Helper"], str(loc_dict.get("ZIPCODE", "") or ""))
-                    details_fails = details_fails + 1 if geo_note else 0
-                    if details_fails >= 3:
-                        details_error = geo_note
-                    geo_note = geo_note or _geo.merge_details(geo_info, details, lat, lon)
         elif status == 200:
             geocode_fields["Resolution Type"] = "ERROR: HTTP 200 but no coordinates in response"
         else:
@@ -1524,6 +1548,7 @@ import anv_rms as _A
 import anv_locations as _L
 import anv_geo as _geo
 import anv_geomap as _geomap
+import anv_style as _style
 from anv_layers import (layer_defs as _layer_defs, check_layers as _check_layers, blank_extra_layer as _blank_extra_layer,
                         new_layer_run as _new_layer_run, advance_layer as _advance_layer, abort_layer as _abort_layer,
                         pipe_cancel_args as _pipe_cancel_args, STEP_LABEL as _LAYER_STEP_LABEL, MAX_LAYERS as _MAX_LAYERS)
@@ -1541,12 +1566,11 @@ try:
 except Exception:                         # noqa: BLE001
     _preflight = _pf_summarize = _pf_markdown = None
 try:
-    from rms_results_ui import (render_results, render_pull_panel, summarize as _summarize_state, _CSS as _RES_CSS,
+    from rms_results_ui import (render_results, render_pull_panel, summarize as _summarize_state,
                                 _kpis, _fmt as _kfmt)
     _step6_error = ""
 except Exception as _exc:                 # noqa: BLE001  (results must never take down the rest of the app)
     render_results = render_pull_panel = _summarize_state = _kpis = _kfmt = None
-    _RES_CSS = ""
     _step6_error = ("; ".join(f"{k}: {v}" for k, v in _LOAD_ERRORS.items())
                     or f"{type(_exc).__name__}: {_exc}\n\n" + "".join(_tb.format_exc().splitlines(True)[-6:]))
 try:
@@ -1569,6 +1593,7 @@ ss = st.session_state
 NAVY, TEAL, GOLD = "#00183E", "#384B68", "#B7791F"   # GOLD is the amber "check this" status colour
 
 
+@st.cache_resource(show_spinner=False)
 def _page_icon():
     try:
         from PIL import Image, ImageDraw
@@ -1581,73 +1606,33 @@ def _page_icon():
         return None
 
 
-import math as _wmath
-import random as _wrandom
-
-
-
-def _build_seismogram(n=900, w=720.0, mid=40.0, amp=35.0, seed=11):
-    """Synthetic broadband seismogram: dead-flat pre-event line, small P onset, rising P coda, a short violent
-    S-wave burst, then a long decaying coda; plus a small foreshock tremor. Deterministic (seeded)."""
-    rnd = _wrandom.Random(seed)
-    ys, low, mic = [], 0.0, 0.0
-    ph = [rnd.uniform(0, 6.283) for _ in range(4)]
-    def smooth(a, b, x):
-        t = min(1.0, max(0.0, (x - a) / (b - a)));  return t * t * (3 - 2 * t)
-    for i in range(n):
-        t = i / (n - 1)
-        # envelope ---------------------------------------------------------------------------------------------
-        env = 0.0
-        env += 0.015 * smooth(0.02, 0.10, t)                                  # barely-there microseism
-        env += 0.20 * smooth(0.115, 0.123, t) * _wmath.exp(-(t - 0.123) * 7.0)  # P arrival: sharp, small
-        env += 0.085 * smooth(0.125, 0.45, t) * (1 - smooth(0.45, 0.56, t))   # P coda, slowly building
-        env += 0.17 * _wmath.exp(-((t - 0.285) / 0.022) ** 2)                   # small foreshock burst
-        s = smooth(0.575, 0.60, t)                                            # S arrival: abrupt
-        env += s * (0.22 + 0.78 * _wmath.exp(-((t - 0.665) / 0.050) ** 2)) * (1 - 0.0)  # main shaking
-        env += s * 0.30 * _wmath.exp(-(t - 0.60) * 3.4)                         # long decaying coda
-        env = min(env, 1.0)
-        # carriers: P is high-frequency, S is lower-frequency and larger ---------------------------------------
-        k = smooth(0.50, 0.62, t)
-        f1 = 2 * _wmath.pi / (4.4 + 2.8 * k); f2 = 2 * _wmath.pi / (2.9 + 1.3 * k); f3 = 2 * _wmath.pi / (7.0 + 4.5 * k)
-        wob = 1 + 0.25 * _wmath.sin(i * 0.031 + ph[3])
-        carrier = (0.62 * _wmath.sin(i * f1 + ph[0]) + 0.40 * _wmath.sin(i * f2 * wob + ph[1])
-                   + 0.30 * _wmath.sin(i * f3 + ph[2]))
-        low = 0.72 * low + rnd.gauss(0, 0.55)                                   # coloured noise = irregular peaks
-        mic = 0.90 * mic + rnd.gauss(0, 0.10)
-        v = env * (carrier + (0.55 - 0.30 * k) * low) + (0.012 * mic if t < 0.115 else 0.0)
-        if t < 0.115: v = 0.0 if t < 0.06 else 0.004 * mic                      # dead flat before the onset
-        ys.append(v)
-    peak = max(abs(y) for y in ys) or 1.0
-    ys = [mid - amp * 0.96 * y / peak for y in ys]
-    pts = [f"{i * w / (n - 1):.1f} {y:.1f}" for i, y in enumerate(ys)]
-    return "M" + " L".join(pts), ys
-
-
-
-_WAVE_PATH, _ = _build_seismogram()
-
-
-def _seismic_markup(pct=None, label="Processing"):
-    """A seismograph trace that is drawn left to right. With a measured pct the trace is revealed exactly that far; with
-    no pct it sweeps continuously (and says 'Working', never an invented percentage). Nothing is drawn ahead of the pen."""
-    from html import escape
-    known = pct is not None
-    p = int(round(max(0.0, min(100.0, float(pct or 0)))))
-    value = f"{p}%" if known else "Working"
-    cls = f"pp-seismogram pp-r{p}" if known else "pp-seismogram pp-live"
-    return (f'<div class="{cls}" role="status" aria-label="{escape(str(label))}: {value}">'
-            f'<div class="pp-wave-title"><span>{escape(str(label))}</span><strong>{value}</strong></div>'
-            f'<div class="pp-wave-frame"><div class="pp-trace"><svg viewBox="0 0 720 80" preserveAspectRatio="none" '
-            f'aria-hidden="true"><path class="pp-wave-ink" d="{_WAVE_PATH}"/></svg></div></div></div>')
+_seismic_markup = _style.wave_markup
 
 
 @contextmanager
 def _seismic_spinner(message):
     slot = st.empty()
-    slot.markdown(_seismic_markup(label="Processing"), unsafe_allow_html=True)
+    slot.markdown(_seismic_markup(label=message.rstrip(".")), unsafe_allow_html=True)
     try:
-        with st.spinner(message):
-            yield
+        yield
+    finally:
+        slot.empty()
+
+
+@contextmanager
+def _seismic_progress(label):
+    """The same trace for work that can be counted: call what this yields with (done, total)."""
+    slot = st.empty()
+    slot.markdown(_seismic_markup(0, label), unsafe_allow_html=True)
+    last = [0.0]
+
+    def tick(done, total):
+        now = time.time()
+        if done >= total or now - last[0] > 0.25:                 # a few pictures a second is plenty
+            last[0] = now
+            slot.markdown(_seismic_markup(100 * done / max(total, 1), f"{label}: {done:,} of {total:,}"), unsafe_allow_html=True)
+    try:
+        yield tick
     finally:
         slot.empty()
 
@@ -1655,139 +1640,7 @@ def _seismic_spinner(message):
 st.set_page_config(page_title="PacificPoint | DIC Quote Desk", page_icon=_page_icon(), layout="wide",
                    initial_sidebar_state="collapsed")
 
-APP_CSS = """
-/* PacificPoint / ANV style: one navy for brand, text and actions; slate for secondary text; pale blue-grey surfaces.
-   Colour otherwise only means status (green ok, amber check, red problem). */
-.stApp { --navy:#00183E; --steel:#384B68; --slate:#5C6B83; --sky:#527699; --haze:#BAC8D6; --rule:#E3E9EF; --mist:#EEF2F7; --paper:#F6F8FB;
-         --ok:#2E7D5B; --warn:#B7791F; --bad:#B23A48; background:#FFFFFF; color: var(--navy); }
-.stApp, .stApp p, .stApp label, .stApp input, .stApp textarea, .stApp button, .stApp li, .stApp td, .stApp th,
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp div[data-baseweb] {
-    font-family: "Söhne", "Soehne Buch", "Segoe UI Variable Text", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif; }
-#MainMenu, footer, [data-testid="stDecoration"], [data-testid="stToolbar"], [data-testid="stStatusWidget"] { display:none !important; }
-header[data-testid="stHeader"] { background: transparent; height: 0; }
-[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display:none !important; }
-.block-container { max-width: 1360px; padding-top: 1rem; padding-bottom: 5rem; }
-h1, h2, h3, h4 { letter-spacing: -.015em; font-weight: 400; color: var(--navy); }
-[data-testid="stForm"] { border: none; padding: 0; }
-[data-testid="stWidgetLabel"] p { font-size: .84rem; font-weight: 500; color: var(--steel); }
-[data-testid="stCaptionContainer"], .stApp small { color: var(--slate); }
-:focus-visible { outline: 2px solid var(--sky) !important; outline-offset: 2px; }
-
-/* Buttons: navy for the main action, white with a hairline for the rest; small corners as on anvpacificpoint.com */
-[data-testid^="stBaseButton-primary"] { background: var(--navy); border: 1px solid var(--navy); border-radius: 4px; }
-[data-testid^="stBaseButton-primary"] p, [data-testid^="stBaseButton-primary"] span { color: #fff !important; font-weight: 500; }
-[data-testid^="stBaseButton-primary"]:hover { background: var(--steel); border-color: var(--steel); }
-[data-testid^="stBaseButton-primary"]:disabled { background: var(--haze); border-color: var(--haze); }
-[data-testid^="stBaseButton-secondary"] { background: #fff; border-radius: 4px; border: 1px solid var(--haze); }
-[data-testid^="stBaseButton-secondary"] p { color: var(--navy); font-weight: 450; }
-[data-testid^="stBaseButton-secondary"]:hover { border-color: var(--navy); }
-[data-baseweb="input"], [data-baseweb="select"] > div, [data-baseweb="textarea"], [data-baseweb="base-input"] { border-radius: 4px !important; }
-div[data-testid="stExpander"] { border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
-div[data-testid="stExpander"] details { border: none; }
-div[data-testid="stExpander"] summary p { font-weight: 500; font-size: .92rem; color: var(--navy); }
-div[data-testid="stVerticalBlockBorderWrapper"] { border-radius: 8px; border-color: var(--rule) !important; }
-.stApp [data-baseweb="tag"], .stApp [data-tag] { background: var(--mist) !important; border: 1px solid var(--rule); border-radius: 4px !important; }
-.stApp [data-baseweb="tag"] span, .stApp [data-baseweb="tag"] svg, .stApp [data-tag], .stApp [data-tag] * { color: var(--navy) !important; fill: var(--navy) !important; }
-
-/* Messages: white with a coloured edge instead of a solid yellow / blue block */
-[data-testid="stAlert"] > div, [data-testid="stAlertContainer"] { background: var(--paper) !important; border: 1px solid var(--rule);
-    border-left: 3px solid var(--sky); border-radius: 4px; }
-[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) > div,
-[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) { border-left-color: var(--warn); }
-[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) > div,
-[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) { border-left-color: var(--bad); }
-[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) > div,
-[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) { border-left-color: var(--ok); }
-[data-testid="stAlert"] p, [data-testid="stAlert"] [data-testid="stMarkdownContainer"] { color: var(--navy) !important; font-size: .9rem; }
-
-/* Header: the wordmark as on the site, the desk name beside it, context and build on the right */
-.topbar { display:flex; align-items:baseline; gap:14px; padding: 8px 0 14px; margin-bottom: 4px; border-bottom: 1px solid var(--rule); }
-.topbar .wm { font-size: 1.65rem; font-weight: 400; letter-spacing: -.02em; color: var(--navy); line-height: 1.1; }
-.topbar .wm span { color: var(--navy); }
-.topbar .ttl { font-size: .95rem; font-weight: 400; color: var(--slate); }
-.topbar .sp { flex: 1; }
-.topbar .ctx { font-size: .82rem; color: var(--slate); }
-.topbar .ver { font-size: .76rem; color: var(--haze); font-variant-numeric: tabular-nums; }
-
-/* Main navigation: plain text tabs, the open page in navy with a navy rule under it */
-[class*="st-key-nav_"] button { background: transparent !important; border: none !important; border-radius: 0 !important; box-shadow: none !important;
-    min-height: 0 !important; padding: 12px 2px 0 !important; justify-content: flex-start !important; }
-[class*="st-key-nav_"] button p { color: var(--slate) !important; font-size: .95rem; font-weight: 400; padding-bottom: 10px;
-    border-bottom: 2px solid transparent; }
-[class*="st-key-nav_"] button:hover p { color: var(--navy) !important; }
-[class*="st-key-nav_"] button[kind="primary"] p, [class*="st-key-nav_"] [data-testid^="stBaseButton-primary"] p {
-    color: var(--navy) !important; font-weight: 500; border-bottom-color: var(--navy); }
-
-/* Quote steps: a quiet stepper on a pale track; the current step is a white chip */
-.st-key-ws_step [data-testid="stButtonGroup"] > div, .st-key-ws_step [role="radiogroup"], .st-key-lib_flt [data-testid="stButtonGroup"] > div, .st-key-lib_flt [role="radiogroup"] { background: var(--mist); border-radius: 6px; padding: 3px; gap: 2px !important; }
-.st-key-ws_step button, .st-key-lib_flt button { background: transparent !important; border: none !important; border-radius: 4px !important; box-shadow: none !important;
-    padding: 6px 16px !important; min-height: 0 !important; }
-.st-key-ws_step button p, .st-key-lib_flt button p { color: var(--slate) !important; font-size: .9rem; }
-.st-key-ws_step button[aria-checked="true"], .st-key-ws_step [data-testid="stBaseButton-segmented_controlActive"],
-.st-key-lib_flt button[aria-checked="true"], .st-key-lib_flt [data-testid="stBaseButton-segmented_controlActive"] {
-    background: #fff !important; box-shadow: 0 1px 2px rgba(0,24,62,.12) !important; }
-.st-key-ws_step button[aria-checked="true"] p, .st-key-ws_step [data-testid="stBaseButton-segmented_controlActive"] p,
-.st-key-lib_flt button[aria-checked="true"] p, .st-key-lib_flt [data-testid="stBaseButton-segmented_controlActive"] p { color: var(--navy) !important; font-weight: 500; }
-
-/* Page furniture */
-.pg-title { font-size: 2.3rem; font-weight: 300; letter-spacing: -.025em; line-height: 1.15; color: var(--navy); margin: 22px 0 6px; }
-.pg-sub { font-size: .98rem; color: var(--slate); margin-bottom: 18px; max-width: 90ch; line-height: 1.55; }
-.h-sec { font-size: 1.15rem; font-weight: 400; color: var(--navy); margin: 26px 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
-.badge { display:inline-block; font-size:.78rem; font-weight:500; padding: 3px 10px; border-radius: 999px; background: var(--mist);
-         color: var(--steel); vertical-align: middle; margin-left: 12px; letter-spacing: 0; }
-.badge.ok { color: var(--ok); background: rgba(46,125,91,.10); } .badge.run { color: var(--steel); background: var(--mist); }
-.badge.warn { color: #8A5A12; background: rgba(183,121,31,.12); } .badge.bad { color: var(--bad); background: rgba(178,58,72,.10); }
-.empty { border: 1px dashed var(--haze); border-radius: 8px; padding: 34px 20px; text-align:center; margin: 10px 0 16px; background: var(--paper); }
-.empty b { font-size: 1.05rem; font-weight: 500; } .empty div { color: var(--slate); margin-top: 4px; font-size: .9rem; }
-
-/* Step tracker (RMS run) */
-.trk { background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 4px 20px; margin: 8px 0 14px; }
-.trk-row { display:flex; align-items:center; gap:14px; padding: 12px 0; border-bottom: 1px solid var(--mist); }
-.trk-row:last-child { border-bottom: none; }
-.trk-row .dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--haze); flex: none; }
-.trk-row .lbl { font-weight: 500; min-width: 190px; color: var(--navy); }
-.trk-row .det { font-size: .86rem; color: var(--slate); }
-.trk-row.done .dot { background: var(--ok); border-color: var(--ok); }
-.trk-row.fail .dot { background: var(--bad); border-color: var(--bad); }
-.trk-row.warn .dot { background: var(--warn); border-color: var(--warn); }
-.trk-row.act .dot { border-color: var(--navy); animation: pulse 1.6s infinite; }
-.trk-row.pend .lbl { color: var(--haze); }
-@keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(0,24,62,.4);} 70%{box-shadow:0 0 0 8px rgba(0,24,62,0);} 100%{box-shadow:0 0 0 0 rgba(0,24,62,0);} }
-.legend { font-size:.82rem; color: var(--slate); margin: 4px 0 10px; }
-.legend span { display:inline-block; width:10px; height:10px; border-radius:50%; margin: 0 5px 0 14px; vertical-align:-1px; }
-[data-testid="stProgressBar"] { padding-top: 6px; padding-bottom: 6px; }
-[data-testid="stProgressBarTrack"] { height: 4px !important; background-color: var(--mist) !important; border-radius: 3px; overflow: hidden; }
-[data-testid="stProgressBarTrack"] > div { height: 4px !important; background-color: var(--navy) !important; border-radius: 3px; }
-[data-testid="stProgress"] p { font-size: .86rem; color: var(--slate); }
-[data-testid="stSpinner"] { border-left: 2px solid var(--sky); padding-left: 12px; }
-
-/* In-force line under the navigation */
-.ifstrip { font-size: .84rem; color: var(--slate); margin: 10px 0 12px; padding: 8px 14px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
-.ifstrip b { color: var(--navy); font-weight: 500; }
-[class*="st-key-q_lim_"] input, [class*="st-key-q_att_"] input, [class*="st-key-q_prem_"] input, [class*="st-key-q_mind_"] input,
-[class*="st-key-q_maxd_"] input, [class*="st-key-q_xl_"][class*="_lim_"] input, [class*="st-key-q_xl_"][class*="_att_"] input,
-[class*="st-key-q_xl_"][class*="_prem_"] input, [class*="st-key-q_xl_"][class*="_mind_"] input,
-[class*="st-key-q_xl_"][class*="_maxd_"] input { text-align: right; font-variant-numeric: tabular-nums; }
-@media (prefers-reduced-motion: reduce) { .trk-row.act .dot { animation: none; background: var(--navy); } }
-@media (max-width: 760px) { .topbar { flex-wrap: wrap; } .pg-title { font-size: 1.9rem; } .trk-row .lbl { min-width: 0; } }
-"""
-
-DESIGN_CSS = """
-/* Seismograph progress trace (drawn left to right as work completes) */
-.pp-seismogram{border:1px solid #E3E9EF;background:#F6F8FB;border-radius:8px;padding:12px 16px 10px;margin:10px 0}
-.pp-wave-title{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:#5C6B83;font-weight:400}
-.pp-wave-title strong{font-size:15px;font-weight:500;font-variant-numeric:tabular-nums;color:#00183E}
-.pp-wave-frame{position:relative;height:84px;margin:6px 0 2px;overflow:hidden;border-top:1px solid #E3E9EF;border-bottom:1px solid #E3E9EF;
- background:repeating-linear-gradient(to right,transparent 0,transparent 35px,#EEF2F7 36px),repeating-linear-gradient(to bottom,transparent 0,transparent 20px,#F1F4F8 21px)}
-.pp-trace{position:absolute;inset:0;clip-path:var(--pp-clip,inset(0 100% 0 0));transition:clip-path .45s linear}
-.pp-trace svg{display:block;width:100%;height:100%}
-.pp-wave-ink{fill:none;stroke:#00183E;stroke-width:1.25;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
-.pp-live .pp-trace{transition:none;animation:pp-sweep 7s linear infinite}
-@keyframes pp-sweep{0%{clip-path:inset(0 100% 0 0);opacity:1}86%{clip-path:inset(0 0 0 0);opacity:1}95%{clip-path:inset(0 0 0 0);opacity:0}100%{clip-path:inset(0 100% 0 0);opacity:0}}
-.pp-r0{--pp-clip:inset(0 100% 0 0)}.pp-r1{--pp-clip:inset(0 99% 0 0)}.pp-r2{--pp-clip:inset(0 98% 0 0)}.pp-r3{--pp-clip:inset(0 97% 0 0)}.pp-r4{--pp-clip:inset(0 96% 0 0)}.pp-r5{--pp-clip:inset(0 95% 0 0)}.pp-r6{--pp-clip:inset(0 94% 0 0)}.pp-r7{--pp-clip:inset(0 93% 0 0)}.pp-r8{--pp-clip:inset(0 92% 0 0)}.pp-r9{--pp-clip:inset(0 91% 0 0)}.pp-r10{--pp-clip:inset(0 90% 0 0)}.pp-r11{--pp-clip:inset(0 89% 0 0)}.pp-r12{--pp-clip:inset(0 88% 0 0)}.pp-r13{--pp-clip:inset(0 87% 0 0)}.pp-r14{--pp-clip:inset(0 86% 0 0)}.pp-r15{--pp-clip:inset(0 85% 0 0)}.pp-r16{--pp-clip:inset(0 84% 0 0)}.pp-r17{--pp-clip:inset(0 83% 0 0)}.pp-r18{--pp-clip:inset(0 82% 0 0)}.pp-r19{--pp-clip:inset(0 81% 0 0)}.pp-r20{--pp-clip:inset(0 80% 0 0)}.pp-r21{--pp-clip:inset(0 79% 0 0)}.pp-r22{--pp-clip:inset(0 78% 0 0)}.pp-r23{--pp-clip:inset(0 77% 0 0)}.pp-r24{--pp-clip:inset(0 76% 0 0)}.pp-r25{--pp-clip:inset(0 75% 0 0)}.pp-r26{--pp-clip:inset(0 74% 0 0)}.pp-r27{--pp-clip:inset(0 73% 0 0)}.pp-r28{--pp-clip:inset(0 72% 0 0)}.pp-r29{--pp-clip:inset(0 71% 0 0)}.pp-r30{--pp-clip:inset(0 70% 0 0)}.pp-r31{--pp-clip:inset(0 69% 0 0)}.pp-r32{--pp-clip:inset(0 68% 0 0)}.pp-r33{--pp-clip:inset(0 67% 0 0)}.pp-r34{--pp-clip:inset(0 66% 0 0)}.pp-r35{--pp-clip:inset(0 65% 0 0)}.pp-r36{--pp-clip:inset(0 64% 0 0)}.pp-r37{--pp-clip:inset(0 63% 0 0)}.pp-r38{--pp-clip:inset(0 62% 0 0)}.pp-r39{--pp-clip:inset(0 61% 0 0)}.pp-r40{--pp-clip:inset(0 60% 0 0)}.pp-r41{--pp-clip:inset(0 59% 0 0)}.pp-r42{--pp-clip:inset(0 58% 0 0)}.pp-r43{--pp-clip:inset(0 57% 0 0)}.pp-r44{--pp-clip:inset(0 56% 0 0)}.pp-r45{--pp-clip:inset(0 55% 0 0)}.pp-r46{--pp-clip:inset(0 54% 0 0)}.pp-r47{--pp-clip:inset(0 53% 0 0)}.pp-r48{--pp-clip:inset(0 52% 0 0)}.pp-r49{--pp-clip:inset(0 51% 0 0)}.pp-r50{--pp-clip:inset(0 50% 0 0)}.pp-r51{--pp-clip:inset(0 49% 0 0)}.pp-r52{--pp-clip:inset(0 48% 0 0)}.pp-r53{--pp-clip:inset(0 47% 0 0)}.pp-r54{--pp-clip:inset(0 46% 0 0)}.pp-r55{--pp-clip:inset(0 45% 0 0)}.pp-r56{--pp-clip:inset(0 44% 0 0)}.pp-r57{--pp-clip:inset(0 43% 0 0)}.pp-r58{--pp-clip:inset(0 42% 0 0)}.pp-r59{--pp-clip:inset(0 41% 0 0)}.pp-r60{--pp-clip:inset(0 40% 0 0)}.pp-r61{--pp-clip:inset(0 39% 0 0)}.pp-r62{--pp-clip:inset(0 38% 0 0)}.pp-r63{--pp-clip:inset(0 37% 0 0)}.pp-r64{--pp-clip:inset(0 36% 0 0)}.pp-r65{--pp-clip:inset(0 35% 0 0)}.pp-r66{--pp-clip:inset(0 34% 0 0)}.pp-r67{--pp-clip:inset(0 33% 0 0)}.pp-r68{--pp-clip:inset(0 32% 0 0)}.pp-r69{--pp-clip:inset(0 31% 0 0)}.pp-r70{--pp-clip:inset(0 30% 0 0)}.pp-r71{--pp-clip:inset(0 29% 0 0)}.pp-r72{--pp-clip:inset(0 28% 0 0)}.pp-r73{--pp-clip:inset(0 27% 0 0)}.pp-r74{--pp-clip:inset(0 26% 0 0)}.pp-r75{--pp-clip:inset(0 25% 0 0)}.pp-r76{--pp-clip:inset(0 24% 0 0)}.pp-r77{--pp-clip:inset(0 23% 0 0)}.pp-r78{--pp-clip:inset(0 22% 0 0)}.pp-r79{--pp-clip:inset(0 21% 0 0)}.pp-r80{--pp-clip:inset(0 20% 0 0)}.pp-r81{--pp-clip:inset(0 19% 0 0)}.pp-r82{--pp-clip:inset(0 18% 0 0)}.pp-r83{--pp-clip:inset(0 17% 0 0)}.pp-r84{--pp-clip:inset(0 16% 0 0)}.pp-r85{--pp-clip:inset(0 15% 0 0)}.pp-r86{--pp-clip:inset(0 14% 0 0)}.pp-r87{--pp-clip:inset(0 13% 0 0)}.pp-r88{--pp-clip:inset(0 12% 0 0)}.pp-r89{--pp-clip:inset(0 11% 0 0)}.pp-r90{--pp-clip:inset(0 10% 0 0)}.pp-r91{--pp-clip:inset(0 9% 0 0)}.pp-r92{--pp-clip:inset(0 8% 0 0)}.pp-r93{--pp-clip:inset(0 7% 0 0)}.pp-r94{--pp-clip:inset(0 6% 0 0)}.pp-r95{--pp-clip:inset(0 5% 0 0)}.pp-r96{--pp-clip:inset(0 4% 0 0)}.pp-r97{--pp-clip:inset(0 3% 0 0)}.pp-r98{--pp-clip:inset(0 2% 0 0)}.pp-r99{--pp-clip:inset(0 1% 0 0)}.pp-r100{--pp-clip:inset(0 0% 0 0)}
-@media(prefers-reduced-motion:reduce){.pp-live .pp-trace{animation:none;clip-path:inset(0 0 0 0)}.pp-trace{transition:none}}
-"""
-st.markdown(f"<style>{APP_CSS}{_RES_CSS}{DESIGN_CSS}</style>", unsafe_allow_html=True)
+st.markdown(f"<style>{_style.CSS}</style>", unsafe_allow_html=True)
 
 # --------------------------------------------------------------------------
 # Library
@@ -1842,35 +1695,26 @@ def _sync_library(force: bool = False, only: str | None = None) -> dict:
     return rep
 
 
-def _storage_banner(with_backup: bool = False) -> None:
-    """The storage warnings, folded away. A save that actually fails is still reported in the open (see _workspace_view)."""
-    if ARCHIVE.on_share and not ARCHIVE.share_suspect and STORE.durable:
-        return
-    with st.expander("Storage notes", expanded=False):
-        _storage_notes(with_backup)
+def _storage_state() -> tuple:
+    """(lamp, short text) for the header. A save that actually fails is reported in the open (see _workspace_view)."""
+    if not ARCHIVE.on_share:
+        return "off", "this server only"
+    if ARCHIVE.share_suspect or not STORE.durable:
+        return "off", "check"
+    return "on", "shared folder"
 
 
-def _storage_notes(with_backup: bool = False) -> None:
-    """Plain-English warnings when results are not as safe as they should be."""
+def _storage_notes() -> None:
+    """What to know when results are not as safe as they should be (shown under Storage on the Accounts page)."""
     if not ARCHIVE.on_share:
         n = len(ARCHIVE.local_roots)
-        st.warning(f"The shared folder is not usable, so results are being kept on this server only ({n} cop"
-                   f"{'y' if n == 1 else 'ies'} in separate folders). That is fine day to day, but they can be lost if the "
-                   "server's storage is cleared. Open **Storage health** on the Accounts page for the exact reason, and "
-                   "download a backup file to be safe.")
-        if with_backup:
-            try:
-                st.download_button("Download a backup of everything now", data=STORE.export_all(), key="bk_dl_banner",
-                                   file_name=f"ANV_quote_library_{datetime.now():%Y%m%d_%H%M}.json",
-                                   mime="application/json")
-            except Exception:                                         # noqa: BLE001
-                pass
+        st.warning(f"**The shared folder is not working.** Results are kept on this server only ({n} cop{'y' if n == 1 else 'ies'}), "
+                   "and are lost if the server is cleared. Download a backup to be safe.")
     elif ARCHIVE.share_suspect:
-        st.warning(f"The shared folder `{ARCHIVE.share_root}` did not exist and had to be created, and it does not sit on "
-                   "a mounted drive. If the share is not mounted, saved results are only on this server.")
+        st.warning(f"**Check the shared folder.** `{ARCHIVE.share_root}` had to be created and is not on a mounted drive, so results may "
+                   "only be on this server.")
     if not STORE.durable:
-        st.warning(f"The library database is in a {STORE.kind_note}. Results are also copied to other folders, but set "
-                   "STORE_DIR to a permanent folder.")
+        st.warning(f"**The library database is in a {STORE.kind_note}.** Results are copied elsewhere too, but set STORE_DIR to a permanent folder.")
 
 
 def _save_badge() -> str:
@@ -1880,7 +1724,7 @@ def _save_badge() -> str:
     if not si.get("ok"):
         return '<span class="badge bad">Not saved</span>'
     if si.get("shared"):
-        return f'<span class="badge ok">Saved {si["t"]} &middot; shared folder</span>'
+        return f'<span class="badge ok">Saved {si["t"]}</span>'
     return f'<span class="badge warn">Saved {si["t"]} &middot; this server only</span>'
 
 
@@ -2398,6 +2242,14 @@ def _badge(status: str) -> str:
     return f'<span class="badge {cls}">{status}</span>'
 
 
+def _once(name: str, key, make):
+    """make() - kept for this session and worked out again only when `key` changes."""
+    held = ss.setdefault("_once", {}).get(name)
+    if held is None or held[0] != key:
+        held = ss["_once"][name] = (key, make())
+    return held[1]
+
+
 def _sec(title: str) -> None:
     st.markdown(f'<div class="h-sec">{title}</div>', unsafe_allow_html=True)
 
@@ -2466,16 +2318,8 @@ geohaz_engine_type = cfg["geohaz_engine_type"]
 geohaz_engine_version = cfg["geohaz_engine_version"]
 hazard_layer_name = cfg["hazard_layer_name"]
 skip_prev_geocoded = cfg["skip_prev_geocoded"]
-_need_keys = not all(_key_value(k) for k in ("RISKDATA_API_KEY", "GROUPING_API_KEY", "LI_API_KEY"))
 
 _top = st.container()
-_ctx = ""
-if ss.get("view") == "workspace":
-    _k = ss["draft"]["account"].get("Account Key", "").strip()
-    _ctx = f"Working on {_h.escape(_k)}" if _k else "New quote"
-    _nl = len(ss["draft"].get("extra_layers") or []) + 1
-    if _nl > 1:
-        _ctx += f" &middot; {_nl} layers"
 
 
 def _go_view(view: str) -> None:
@@ -2487,51 +2331,64 @@ def _go_view(view: str) -> None:
     st.rerun()
 
 
-def _inforce_strip() -> None:
-    """One line, on every page: which in-force portfolio marginal impact compares against."""
-    meta = INFORCE
-    ident = meta.get("analysis_id") or meta.get("app_id") or meta.get("id") or "-"
-    nm = meta.get("name") or ""
-    when = f"as at {_fmt_asat(meta['as_at'])}" if meta.get("as_at") else "standing default (no month chosen)"
-    age = _A.inforce_age_days(meta.get("as_at", ""))
-    stale = ""
+def _header() -> None:
+    """The wordmark, what is being worked on, and lamps for the things that can be wrong: keys, storage, the in-force portfolio."""
+    def lamp(state, name, value, tip=""):
+        return f'<span title="{_h.escape(tip)}"><i class="lamp {state}"></i>{name} <b>{_h.escape(value)}</b></span>'
+    age = _A.inforce_age_days(INFORCE.get("as_at", ""))
+    when = _fmt_asat(INFORCE["as_at"]) if INFORCE.get("as_at") else "default"
+    what = f"Marginal impact compares against {_inforce_describe(INFORCE)}."
     if age is not None and age > 45:
-        stale = f' &nbsp;<span style="color:#B23A48;font-weight:600">&middot; {age} days old - is there a newer month?</span>'
-    elif meta.get("default"):
-        stale = ' &nbsp;<span style="color:#8A5A12">&middot; set this month\'s portfolio on the In-force page</span>'
-    st.markdown(f'<div class="ifstrip">Marginal impact compares against <b>{_h.escape(nm) or "analysis"} '
-                f'{_h.escape(str(ident))}</b> &middot; {when}{stale}</div>', unsafe_allow_html=True)
+        infl, what = "bad", what + f" It is {age} days old: is there a newer month?"
+    elif INFORCE.get("default"):
+        infl, what = "off", what + " Choose this month's portfolio on the In-force page."
+    else:
+        infl = "on"
+    missing = _missing_keys()
+    sl, sv = _storage_state()
+    bits = [lamp(infl, "In-force", when, what),
+            lamp("off" if missing else "on", "Keys", f"{len(missing)} missing" if missing else "ready", "Missing: " + ", ".join(missing) if missing else ""),
+            lamp(sl, "Storage", sv, "See Storage on the Accounts page.")]
+    ctx = ""
+    if ss.get("view") == "workspace":
+        key = ss["draft"]["account"].get("Account Key", "").strip()
+        nl = len(ss["draft"].get("extra_layers") or []) + 1
+        ctx = (f"<b>{_h.escape(key)}</b>" if key else "New quote") + (f" &middot; {nl} layers" if nl > 1 else "")
+    st.markdown(f'<div class="mast"><div class="wm"><b>Pacific</b>Point</div><div class="ttl">DIC Quote Desk{" &nbsp;/&nbsp; " + ctx if ctx else ""}</div>'
+                f'<div class="sp"></div><div class="st">{"".join(bits)}<span class="ver" title="Build {_h.escape(BUILD_ID)}">{_h.escape(BUILD_LABEL.split(" ")[0])}</span>'
+                '</div></div>', unsafe_allow_html=True)
+
+
+def _missing_keys() -> list:
+    return [lbl for lbl, k in (("Location Intelligence", "LI_API_KEY"), ("Risk Data", "RISKDATA_API_KEY"), ("Grouping", "GROUPING_API_KEY")) if not _key_value(k)]
+
+
+NAV = {"library": "Accounts", "start": "New quote", "edms": "RMS EDMs", "inforce": "In-force portfolio", "settings": "Settings"}
 
 
 def _main_bar() -> None:
-    v = ss.get("view")
-    n1, n2, n3, n4, n5, _sp = st.columns([0.78, 0.82, 0.82, 1.15, 0.72, 5.2], gap="small")
-    if n1.button("Accounts", key="nav_lib_m", width="stretch", type="primary" if v == "library" else "secondary"):
-        _go_view("library")
-    if n2.button("New quote", key="nav_new_m", width="stretch", type="primary" if v in ("workspace", "start") else "secondary",
-                 help="Start a new quote, or choose an EDM that is already in RMS."):
-        _go_view("start")
-    if n3.button("RMS EDMs", key="nav_edm_m", width="stretch", type="primary" if v == "edms" else "secondary",
-                 help="Look through the EDMs already in RMS: view or pull results, re-run, replace locations."):
-        _go_view("edms")
-    if n4.button("In-force portfolio", key="nav_inf_m", width="stretch", type="primary" if v == "inforce" else "secondary",
-                 help="Choose the monthly in-force portfolio that marginal impact compares against."):
-        _go_view("inforce")
-    if n5.button("Settings", key="nav_set_m", width="stretch", type="primary" if v == "settings" else "secondary"):
-        _go_view("settings")
-    _inforce_strip()
-    if _need_keys and v != "settings":
-        missing = [lbl for lbl, k in (("Location Intelligence", "LI_API_KEY"), ("Risk Data", "RISKDATA_API_KEY"),
-                                      ("Grouping", "GROUPING_API_KEY")) if not _key_value(k)]
-        st.warning("Missing API key: " + ", ".join(missing) + ". Add it on the Settings page (or save it as an environment "
-                   "variable on Posit Connect) to use the parts of the app that need it.")
+    """The pages. The same control is used for a click and for the app moving by itself (opening an account...): `nav_at` says which it was."""
+    view = ss.get("view")
+    here = NAV.get("start" if view == "workspace" else view, "Accounts")
+    if ss.get("nav_at") != here:
+        ss["nav"] = ss["nav_at"] = here
+    if hasattr(st, "segmented_control"):
+        pick = st.segmented_control("Page", list(NAV.values()), key="nav", label_visibility="collapsed")
+    else:
+        pick = st.radio("Page", list(NAV.values()), key="nav", horizontal=True, label_visibility="collapsed")
+    if pick == here:
+        return
+    ss.pop("nav_at", None)                                              # drawn afresh on the next run, for the page it ends up on
+    if pick is None:                                                    # a click on the open page: back to its start
+        _go_view("start" if view == "workspace" else view)
+    _go_view(next(k for k, v in NAV.items() if v == pick))
 
 
 with _top:
-    st.markdown(f'<div class="topbar"><div class="wm">Pacific<span>Point</span></div><div class="ttl">DIC Quote Desk</div>'
-                f'<div class="sp"></div><div class="ctx">{_ctx}</div>'
-                f'<div class="ver" title="Build {_h.escape(BUILD_ID)}">{_h.escape(BUILD_LABEL)}</div></div>', unsafe_allow_html=True)
+    _header()
     _main_bar()
+    if ss.get("view") != "settings" and _missing_keys():
+        st.warning("**Missing key:** " + ", ".join(_missing_keys()) + ". Add it on the Settings page.")
 
 
 # ==========================================================================
@@ -2546,8 +2403,7 @@ def _wval(name: str, default):
 
 
 def _settings_view() -> None:
-    st.markdown('<div class="pg-title">Settings</div><div class="pg-sub">RMS connection, API keys and the analysis '
-                'settings. Keys saved as environment variables are used automatically.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pg-title">Settings</div><div class="pg-sub">RMS connection, keys and analysis settings.</div>', unsafe_allow_html=True)
     t_conn, t_an, t_help = st.tabs(["RMS connection", "Analysis settings", "Saving keys"])
     with t_conn:
         wk = _wval("host", "api-euw1.rms.com")
@@ -2620,10 +2476,8 @@ def _settings_view() -> None:
 # ==========================================================================
 def _inforce_view() -> None:
     reg, def_meta, opts, meta = _inforce_state()
-    st.markdown('<div class="pg-title">In-force portfolio</div><div class="pg-sub">Marginal impact answers: <i>what does '
-                'writing this quote add to the book we already have?</i> The book is the in-force portfolio analysis - '
-                'refreshed each month. Pick the right month here; every quote you pull afterwards is compared against it.'
-                '</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pg-title">In-force portfolio</div><div class="pg-sub">The book that marginal impact compares every quote '
+                'against. It changes each month, so pick the right one here.</div>', unsafe_allow_html=True)
     _m = ss.pop("inforce_msg", None)
     if _m:
         {"success": st.success, "warning": st.warning, "error": st.error}.get(_m[0], st.info)(_m[1])
@@ -2638,7 +2492,7 @@ def _inforce_view() -> None:
     if _kpis:
         st.markdown(_kpis([
             ("In use now", _h.escape(meta.get("name") or f"Analysis {ident}"), _inforce_describe(meta), NAVY),
-            ("Analysis ID", _h.escape(str(ident)), (f"app ID {meta['app_id']}" if meta.get("app_id") else "long RMS analysis ID"), "#2E7D5B"),
+            ("Analysis ID", _h.escape(str(ident)), (f"app ID {meta['app_id']}" if meta.get("app_id") else "long RMS analysis ID"), NAVY),
             ("As at", _fmt_asat(meta["as_at"]) if meta.get("as_at") else "not set",
              (f"{age} days ago" if age is not None else "choose a month below"),
              "#B23A48" if (age is not None and age > 45) else GOLD)]), unsafe_allow_html=True)
@@ -2646,11 +2500,10 @@ def _inforce_view() -> None:
         st.warning(f"This portfolio is as at {_fmt_asat(meta['as_at'])}, {age} days ago. If this month's in-force analysis has been "
                    "run, add it below.")
     elif meta.get("default"):
-        st.info("No month is chosen, so the standing default is used. Add this month's portfolio below to make it explicit.")
+        st.info("No month is chosen, so the default is used. Add this month's portfolio below.")
 
-    st.markdown('<div class="h-sec">Add this month\'s portfolio</div>', unsafe_allow_html=True)
-    st.caption("Search RMS for the monthly in-force analysis (the portfolio-level earthquake analysis of the whole book), "
-               "select it, and say which month-end it is as at. No need to know the ID.")
+    _sec("Add this month's portfolio")
+    st.caption("Find the earthquake analysis of the whole book, select it, and give its month-end.")
     f1, f2, f3, f4 = st.columns([3, 1.3, 1.5, 1.4])
     txt = f1.text_input("Name contains", key="inf_s_txt", placeholder=f"e.g. {(meta.get('name') or 'EQShake')[:14]}  - or an analysis ID")
     days = f2.number_input("Created in the last (days)", min_value=5, max_value=730, value=60, step=5, key="inf_s_days")
@@ -2710,7 +2563,7 @@ def _inforce_view() -> None:
             st.rerun()
 
     if reg["months"]:
-        st.markdown('<div class="h-sec">Months on file</div>', unsafe_allow_html=True)
+        _sec("Months on file")
         mdf = pd.DataFrame([{"As at": _fmt_asat(m["as_at"]), "Analysis ID": m.get("analysis_id") or m.get("id"),
                              "App ID": m.get("app_id") or "", "Name": m.get("name") or "",
                              "Checked in RMS": "yes" if m.get("checked") else "no"}
@@ -2729,19 +2582,15 @@ def _inforce_view() -> None:
 # START VIEW  -  a new quote, or an EDM that is already in RMS
 # ==========================================================================
 def _start_view() -> None:
-    st.markdown('<div class="pg-title">Start</div><div class="pg-sub">Is this a brand new quote, or are you working on an EDM '
-                'that is already in RMS?</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pg-title">New quote</div><div class="pg-sub">A brand new quote, or an EDM that is already in RMS?</div>', unsafe_allow_html=True)
     c1, c2 = st.columns(2)
-    with c1.container(border=True):
-        st.markdown("#### New quote")
-        st.markdown("Enter or paste the locations and the layer(s), geocode, and import into a new EDM.")
+    with c1.container(key="startcard1"):
+        st.markdown('<div class="sc-t">New quote</div><div class="sc-d">Enter or paste the locations and layers, geocode them, and import into a new EDM.</div>', unsafe_allow_html=True)
         if st.button("Start a new quote", key="start_new", type="primary", width="stretch"):
             _new_quote()
             st.rerun()
-    with c2.container(border=True):
-        st.markdown("#### An EDM already in RMS")
-        st.markdown("Pull its results, run the analysis again, replace the locations once the account is bound, "
-                    "load a new quote into it, or empty it.")
+    with c2.container(key="startcard2"):
+        st.markdown('<div class="sc-t">An EDM already in RMS</div><div class="sc-d">Pull its results, run it again, replace its locations, or load a new quote into it.</div>', unsafe_allow_html=True)
         if st.button("Choose an EDM", key="start_edm", width="stretch"):
             _go_view("edms")
 
@@ -2750,10 +2599,8 @@ def _start_view() -> None:
 # RMS EDMs VIEW  -  previous EDMs: look inside, pull results, re-run, replace locations
 # ==========================================================================
 def _edm_view() -> None:
-    st.markdown('<div class="pg-title">EDMs in RMS</div><div class="pg-sub">The ANV EDMs in RMS - not just what was '
-                'run from this app (switch on <i>Show all EDMs</i> for the rest). Pick an EDM to see its portfolios, accounts '
-                'and analyses, then pull its results, run the analysis again, replace its locations once the account is bound, '
-                'or load a new quote into it.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pg-title">EDMs in RMS</div><div class="pg-sub">Pick an EDM to see its portfolios, accounts and analyses, then choose what to '
+                'do with it.</div>', unsafe_allow_html=True)
     if render_edm_browser is None:
         st.error(f"The EDM browser could not load - {_LOAD_ERRORS.get('anv_ui') or 'see the logs'}")
         return
@@ -2826,9 +2673,11 @@ def _open_edm(req: dict) -> None:
 # ==========================================================================
 def _storage_panel(rows) -> None:
     """Where results are kept, whether it is working, and - if not - exactly why."""
-    with st.expander("Storage health", expanded=not ARCHIVE.on_share):
+    ok_ = _storage_state()[0] == "on"
+    with st.expander("Storage" + ("" if ok_ else "  ·  needs a look"), expanded=False):
+        _storage_notes()
         rep_ = ss.get("sync_report") or {}
-        vc = {n: len(v.metas()) for n, v in ARCHIVE.vaults()}
+        vc = rep_.get("counts") or {}                       # counted at the last check (at most 30 s ago), not on every click
         local_n = max([c for n, c in vc.items() if n != "shared"] or [0])
         st.markdown(
             "| Item | Detail |\n|---|---|\n"
@@ -2852,7 +2701,7 @@ def _storage_panel(rows) -> None:
         if _sm:
             {"success": st.success, "error": st.error}.get(_sm[0], st.info)(_sm[1])
         if not ARCHIVE.on_share:
-            dg = ARCHIVE.diagnose()
+            dg = _once("diagnose", (str(ARCHIVE.share_root), int(ARCHIVE._checked)), ARCHIVE.diagnose)
             st.error("**Why the shared folder is not working:** " + dg["verdict"])
             st.markdown(
                 "| Item | Detail |\n|---|---|\n"
@@ -2926,13 +2775,11 @@ def _storage_panel(rows) -> None:
 
 def _library_view():
     _sync_library()                                      # at most every 30 s; also heals a wiped / different server
-    _storage_banner(with_backup=True)
     rows = STORE.list()
+    st.markdown('<div class="pg-title">Accounts</div><div class="pg-sub">Every quote is saved here. Open one to see its '
+                'results again.</div>', unsafe_allow_html=True)
     if not rows:
-        st.markdown("**No accounts on this server yet.** If you have run accounts before, restore them in one of three "
-                    "ways: a backup file (below), the shared folder once it is working (see Storage health), or straight "
-                    "from RMS on the *RMS EDMs* page - the analysis is still in RMS, so its "
-                    "results can always be rebuilt.")
+        st.markdown("**No accounts on this server yet.** Restore a backup file below, or rebuild an account from RMS on the *RMS EDMs* page.")
         _up0 = st.file_uploader("Restore from a backup file", type=["json"], key="bk_up_empty")
         if _up0 is not None and st.button("Restore this backup", key="bk_go_empty", type="primary"):
             try:
@@ -2942,8 +2789,7 @@ def _library_view():
                 st.rerun()
             except Exception as exc:                          # noqa: BLE001
                 st.error(f"Could not restore: {exc}")
-    st.markdown('<div class="pg-title">Accounts</div><div class="pg-sub">Every quote you run is saved here - '
-                'open one to see its results again without re-running anything.</div>', unsafe_allow_html=True)
+
 
     done = sum(1 for r in rows if r["status"] == "Complete" and r.get("has_results"))
     broken = [r for r in rows if r["status"] == "Complete" and not r.get("has_results")]
@@ -2958,7 +2804,7 @@ def _library_view():
     if broken:
         st.warning(f"{len(broken)} account(s) are marked Complete but their saved results are missing "
                    f"({', '.join((r['account_key'] or '?') for r in broken[:5])}{'...' if len(broken) > 5 else ''}). "
-                   "Open one to rebuild its results from RMS, or run 'Check and repair' under Storage health.")
+                   "Open one to rebuild its results from RMS, or run 'Check and repair' under Storage.")
     c1, c2, c3 = st.columns([3, 3, 1.6])
     q = c1.text_input("Search", placeholder="Account key, layer, EDM...", label_visibility="collapsed", key="lib_q")
     flt = c2.segmented_control("Show", ["All", "Complete", "In progress", "Draft"], default="All",
@@ -3042,9 +2888,13 @@ def _library_view():
             except Exception as exc:                          # noqa: BLE001
                 st.error(f"Could not restore: {exc}")
         b1, b2 = st.columns(2)
-        b1.download_button("Download library backup", data=STORE.export_all(), width="stretch",
-                           file_name=f"ANV_quote_library_{datetime.now():%Y%m%d_%H%M}.json", mime="application/json",
-                           key="bk_dl")
+        # the whole library is only read when a backup is asked for (it used to be read on every click on this page)
+        sig = (len(rows), max((r["updated"] or "" for r in rows), default=""))
+        if b1.button("Prepare a backup", key="bk_prep", width="stretch", disabled=not rows):
+            ss["bk_file"] = {"sig": sig, "data": STORE.export_all(), "name": f"ANV_quote_library_{datetime.now():%Y%m%d_%H%M}.json"}
+        if (ss.get("bk_file") or {}).get("sig") == sig:
+            b1.download_button("Download the backup", data=ss["bk_file"]["data"], width="stretch", type="primary",
+                               file_name=ss["bk_file"]["name"], mime="application/json", key="bk_dl")
         up = b2.file_uploader("Restore from a backup file", type=["json"], key="bk_up", label_visibility="collapsed")
         if up is not None and st.button("Restore this backup", key="bk_go"):
             try:
@@ -3133,12 +2983,11 @@ def _layers_editor(draft: dict, n: int) -> None:
     are entered once; every extra layer is copied from the first inside RMS (as the Excel does)."""
     a = draft["account"]
     extras = draft.setdefault("extra_layers", [])
-    st.markdown('<div class="h-sec">Layers</div>', unsafe_allow_html=True)
-    st.caption("One row per layer. The locations below are used for every layer - the first layer is imported into RMS, and the "
-               "others are copied from it inside RMS. Each layer is analysed on its own and shown on its own tab.")
+    _sec("Layers")
+    st.caption("One row per layer; they all use the locations below. Amounts can be typed as 10M.")
     hdr = st.columns([1.1, 1.3, 1.2, 1.2, 1, 1, .8, .5])
     for c, t in zip(hdr, ["Layer", "Policy limit", "Attachment", "Premium", "Min deductible", "Max deductible", "Share %", ""]):
-        c.markdown(f"<div style='font-size:.72rem;opacity:.7;font-weight:600'>{t}</div>", unsafe_allow_html=True)
+        c.markdown(f'<div class="lh{" r" if t not in ("Layer", "Share %", "") else ""}">{t}</div>', unsafe_allow_html=True)
     # --- layer 1 (the master) ---
     r = st.columns([1.1, 1.3, 1.2, 1.2, 1, 1, .8, .5])
     a["Layer Name"] = r[0].text_input("Layer 1", value=a["Layer Name"], placeholder="25M", key=f"q_layer_{n}", label_visibility="collapsed").strip()
@@ -3150,7 +2999,6 @@ def _layers_editor(draft: dict, n: int) -> None:
     a["Share %"] = float(r[6].number_input("Share 1", value=float(a["Share %"]), step=5.0, min_value=0.0, max_value=1000.0,
                                            format="%.2f", key=f"q_share_{n}", label_visibility="collapsed",
                                            help="Participation as a percentage of the layer - 100% = full layer."))
-    r[7].markdown("<div style='padding-top:.45rem;opacity:.5;font-size:.75rem'>first</div>", unsafe_allow_html=True)
     # --- the others ---
     drop = None
     for i, x in enumerate(extras):
@@ -3207,27 +3055,24 @@ def _replacement_value_check(edited, n: int) -> None:
         c2.caption("Enter or load the locations first.")
         return
     if vc is None:
-        c2.caption("Each building's value divided by its floor area is compared with the minimum $/sq ft for its state and construction "
-                   "(the Excel's Required Min $/sf). Fill in the state, construction, floor area and building value, then press the button.")
+        c2.caption("Compares each building's value per sq ft with the minimum for its state and construction.")
         return
     if not current:
         c2.warning("The locations have changed since the last check - run it again.")
         return
     summ, rep = vc["summary"], vc["report"]
     c2.caption(f"Checked {vc['at']}.")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Locations", f"{summ['locations']:,}")
-    m2.metric("OK", f"{summ['ok']:,}")
-    m3.metric("Review", f"{summ['review']:,}")
-    m4.metric("Could not be checked", f"{summ['not_checked']:,}")
+    if _kpis:
+        st.markdown(_kpis([("Locations", f"{summ['locations']:,}", "checked", NAVY), ("OK", f"{summ['ok']:,}", "at or above the minimum", "#2E7D5B"),
+                           ("Review", f"{summ['review']:,}", "below the minimum", GOLD if summ["review"] else "#8A94A6"),
+                           ("Not checked", f"{summ['not_checked']:,}", "usually no floor area", "#8A94A6")]), unsafe_allow_html=True)
     if summ["review"]:
-        st.warning(f"{summ['review']} building(s) are below the minimum $/sq ft. Building values would need to be {_cmp(summ['shortfall'])} "
-                   "higher to reach the minimum. Correct any that are wrong in the table above and run the check again - or carry on "
-                   "if the values are right.")
+        st.warning(f"**{summ['review']} building(s) are below the minimum $/sq ft,** by {_cmp(summ['shortfall'])} in total. Correct them and check again, "
+                   "or carry on if the values are right.")
     elif summ["ok"]:
         st.success("Every building that could be checked meets the minimum $/sq ft.")
     if summ["not_checked"]:
-        st.caption(f"{summ['not_checked']} location(s) could not be checked - see the Note column (usually no floor area).")
+        st.caption("The Note column says why a location was not checked.")
     only = st.toggle("Only show the buildings that need attention", value=bool(summ["review"]), key=f"q_vc_only_{n}") if len(rep) else False
     shown = rep[rep["Flag"] != "OK"] if only else rep
     money0 = lambda v: "" if not v else f"{v:,.0f}"
@@ -3235,8 +3080,6 @@ def _replacement_value_check(edited, n: int) -> None:
                               "Required min $/sf": money0, "Evaluated value": money0, "Shortfall": money0})
     sty = (sty.map if hasattr(sty, "map") else sty.applymap)(_flag_colour, subset=["Flag"])
     st.dataframe(sty, hide_index=True, width="stretch", height=int(min(38 + 35 * max(len(shown), 1), 330)))
-    st.caption("Required min $/sf = Valuation Matrix by state and ATC construction class. Evaluated value = required minimum x floor area "
-               "(only for buildings flagged Review).")
 
 
 def _step_quote():
@@ -3298,7 +3141,7 @@ def _step_quote():
     _layers_editor(draft, n)
 
     # ---- UW notes ----
-    st.markdown('<div class="h-sec">Underwriter notes</div>', unsafe_allow_html=True)
+    _sec("Underwriter notes")
     notes = st.text_area("Underwriter notes", value=draft.get("uw_notes", ""), height=110, key=f"q_notes_{n}",
                          label_visibility="collapsed", placeholder="Anything the reader of the report should know about this risk: "
                          "assumptions, data caveats, referral points... Saved with the quote and printed in the PDF / Excel report.")
@@ -3340,12 +3183,11 @@ def _step_quote():
     core = ["LOCNAME", "STREETNAME", "CITY", "COUNTY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
             "Occupancy", "Number of Stories", "Year Built (YYYY)", "Floor Area (SQ FT)", "Number of Buildings",
             "Site Limit", "Site Deductible", "Buildings Deductible", "Contents Deductible", "BI deductible", "EQSL Y/N", "EQSL  Susceptibility"]
-    st.markdown("#### Earthquake sprinkler leakage")
     eqsl_modes = ["Exclude all", "Include all", "By location"]
-    eqsl_mode = st.radio("EQSL coverage", eqsl_modes, horizontal=True,
-                         index=eqsl_modes.index(draft.get("eqsl_mode", "By location")), key=f"eqsl_mode_{n}")
+    eqsl_mode = st.radio("Sprinkler leakage (EQSL)", eqsl_modes, horizontal=True,
+                         index=eqsl_modes.index(draft.get("eqsl_mode", "By location")), key=f"eqsl_mode_{n}",
+                         help="For the whole quote, or Y / N for each location in the table.")
     draft["eqsl_mode"] = eqsl_mode
-    st.caption("Include or exclude EQSL for the whole quote, or set Y/N separately for each location.")
     everything = [c for c in LOCATION_INPUT_DEFAULTS if c not in _L.VALUE_COLS]
     t1, t2, t3 = st.columns([1.6, 1.6, 4])
     show_all = t1.toggle("Show every column", value=False, key=f"loc_all_{n}",
@@ -3353,8 +3195,7 @@ def _step_quote():
     if t2.button("Clear the table", key=f"loc_clear_{n}"):
         _set_locations(pd.DataFrame(columns=list(LOCATION_INPUT_DEFAULTS)), "")
         st.rerun()
-    t3.caption("One row per location. Paste straight from Excel into the table, or use the loader above. "
-               "Dropdowns map to the RMS ATC codes; ZIP stays text so a leading zero is never lost.")
+    t3.caption("One row per location. You can paste from Excel straight into the table.")
     edited = st.data_editor(
         ss[seed_key],
         column_config={
@@ -3400,14 +3241,13 @@ def _step_quote():
     check_current = bool(vc and vc["sig"] == _L.check_signature(edited))
 
     b = st.columns([5, 1.2, 1.2, 2.4])
-    b[0].caption("Your changes are kept when you move between steps.")
+    if not check_current:
+        b[0].caption("Next: press **Replacement value check**, then geocode.")
     save_btn = b[1].button("Save draft", width="stretch", key=f"q_save_{n}")
     check_btn = b[2].button("Check data", width="stretch", key=f"q_check_{n}",
                             help="Runs the preflight checks without geocoding anything.")
     go_btn = b[3].button("Geocode and build files", type="primary", width="stretch", key=f"q_go_{n}", disabled=not check_current,
                          help=None if check_current else "Run the Replacement value check above first (and again after any change to the values).")
-    if not check_current:
-        st.caption("Next step: press **Replacement value check** above, then geocode.")
     if save_btn:
         if _save():
             st.toast("Draft saved")
@@ -3453,11 +3293,11 @@ def _step_quote():
                 if (_active & ~_flags.isin(["Y", "N"])).any():
                     st.error("Select EQSL Y or N for every location."); st.stop()
             api = GeocodeApi(host.strip(), api_key, verify=verify_ssl)
-            with _seismic_spinner("Geocoding locations and building the RMS files..."):
+            with _seismic_progress("Geocoding") as _tick:
                 acc_df, loc_df, preview_rows, ok_count, total_count = geocode_and_build(
                     api, _rms_account(draft["account"]), _build_locations,
                     details_api=RmsAnalysisApi(rms_import_host, rms_import_api_key, verify=rms_import_verify_ssl)
-                    if rms_import_api_key else None)
+                    if rms_import_api_key else None, progress=_tick)
             if total_count == 0:
                 st.warning("No location has a street name - add at least one above.")
             else:
@@ -3737,11 +3577,11 @@ def _step_geocode():
     with alerts:
         if cnt["no_match"]:
             nomatch = [(k + 1, str(r.get("STREETNAME", ""))) for k, r in enumerate(rows) if not _geo.has_coords(r)]
-            st.warning(f"{cnt['no_match']} location(s) did not geocode, so no coordinates are sent and RMS will geocode them: "
+            st.warning(f"**{cnt['no_match']} location(s) did not geocode,** so RMS will try them: "
                        + "; ".join(f"row {k} ({street[:30]})" for k, street in nomatch[:8]) + (" ..." if len(nomatch) > 8 else "")
-                       + ". You can also fix the address (step 1), or select the row and drag its pin from the corner of the map onto the building.")
+                       + ". Fix the address in step 1, or drag the pin onto the building.")
         if coarse:
-            st.warning(f"{len(coarse)} location(s) only matched to postcode level or coarser: "
+            st.warning(f"**{len(coarse)} location(s) only matched to postcode level or coarser:** "
                        + "; ".join(f"row {g['row']} ({g['street'][:24]} - {g['why']})" for g in coarse[:6])
                        + (" ..." if len(coarse) > 6 else "") + ". Drag the pin onto the building, or let RMS geocode them.")
         _gm = ss.pop("geo_msg", None)
@@ -3756,9 +3596,7 @@ def _step_geocode():
     b2.button("Let RMS geocode all (send none)", key="geo_exc_all", width="stretch", on_click=_geo_all, args=(False,),
               help="Leave latitude, longitude and the match details blank for every location, so RMS geocodes them itself during "
                    "the geocode + hazard step (the default).")
-    b3.caption("By default RMS geocodes every address itself, so results match a normal RMS run; the map here is a check. "
-               "Only a pin you place by hand, or coordinates from the SOV, are sent. Choose per location in the table, "
-               "or on the right of the map.")
+    b3.caption("RMS geocodes every address itself. Only pins you move, and coordinates from the SOV, are sent.")
 
     if n:
         ss.setdefault("geo_step", 10)
@@ -3817,8 +3655,7 @@ def _step_geocode():
                             '<span style="background:#2563EB"></span>placed by hand'
                             '<span style="background:#8C8C8C"></span>not sent (RMS geocodes)'
                             '<span style="background:#EA580C"></span>selected / no coordinates yet</div>', unsafe_allow_html=True)
-                st.caption("Click a pin to select it. **Pick a pin up and drop it where the building is** - as many times as you like; "
-                           "Undo takes the last move back. Drag the map to pan, scroll to zoom. Distances are in feet.")
+                st.caption("Click a pin to select it. Drag it onto the building to move it.")
             else:
                 deck = _geo_fallback_deck(rows, i)
                 if deck is None:
@@ -3831,7 +3668,7 @@ def _step_geocode():
                 st.warning("The drag-and-drop map could not start here, so this plain map (no streets behind the dots) can only select a "
                            "location. Use the box on the right (or the compass buttons) to move a point.")
 
-        with st.expander("Locations table  -  tick which locations send coordinates, or edit them", expanded=n <= 12):
+        with st.expander("Locations table: choose which coordinates are sent, or edit them", expanded=n <= 12):
             ev = ss.get("geo_ev", 0)
             tdf = pd.DataFrame([{"Send": bool(r.get("Include", True)) and _geo.has_coords(r), "#": k + 1,
                                  "Street": r.get("STREETNAME", ""), "City": r.get("CITY", ""), "State": r.get("State (resolved)", ""),
@@ -3972,16 +3809,13 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
     st.caption("Keep this page open while RMS builds the database - it usually takes a few minutes.")
     wave_slot = st.empty()
     wave_slot.markdown(_seismic_markup(1, "Starting import"), unsafe_allow_html=True)
-    bar = st.progress(0.01, text="Starting import")
     _bar_last = [0.01]
 
     def bar_set(frac, text):
         _bar_last[0] = min(max(frac, 0.0), 1.0)
-        bar.progress(_bar_last[0], text=text)
         wave_slot.markdown(_seismic_markup(_bar_last[0] * 100, text), unsafe_allow_html=True)
 
     def bar_stop(text):
-        bar.progress(_bar_last[0], text=text)
         wave_slot.markdown(_seismic_markup(_bar_last[0] * 100, text), unsafe_allow_html=True)
     box = st.status("Starting import...", expanded=True)
     lines = []
@@ -4038,9 +3872,11 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
             box.update(label="Import folder creation failed", state="error")
             bar_stop("Import folder creation failed")
             return
-        acc_ok, acc_err = rms_api.upload_file_to_s3(acc_upload, acc_bytes)
+        with ThreadPoolExecutor(max_workers=2) as pool:            # both files at the same time
+            up_acc = pool.submit(rms_api.upload_file_to_s3, acc_upload, acc_bytes)
+            up_loc = pool.submit(rms_api.upload_file_to_s3, loc_upload, loc_bytes)
+            (acc_ok, acc_err), (loc_ok, loc_err) = up_acc.result(), up_loc.result()
         log(f"ACC upload: {'OK' if acc_ok else acc_err}")
-        loc_ok, loc_err = rms_api.upload_file_to_s3(loc_upload, loc_bytes)
         log(f"LOC upload: {'OK' if loc_ok else loc_err}")
         if not (acc_ok and loc_ok):
             box.update(label="File upload failed", state="error")
@@ -4069,7 +3905,7 @@ def _run_import_body(edm_name: str, account_key: str, portfolio_id: str, wipe: b
         bar_set(0.88, "Waiting for RMS to finish the import")
         final, status_url = "UNKNOWN", ""
         for i in range(1, 13):
-            time.sleep(5)
+            time.sleep(min(5, i + 1))                               # small files are often in within a few seconds: look early, then every 5 s
             final, status_url, _raw = rms_api.check_job_status_once(job_id, cached_status_url=status_url)
             log(f"Import status {i}/12: {final}")
             bar_set(0.88 + 0.12 * i / 12, f"Waiting for RMS to finish the import  -  check {i} of 12")
@@ -4398,7 +4234,7 @@ def _run_recovered_panel(job: dict, uctx) -> None:
         st.error(ss["launch_error"])
 
     if uctx:
-        st.markdown('<div class="h-sec">Replace the locations in RMS</div>', unsafe_allow_html=True)
+        _sec("Replace the locations in RMS")
         if "loc_df" not in ss:
             st.info("Edit the locations in step 1 and build the files in step 2 first - then come back here.")
             if st.button("Back to the quote", key="upd_back"):
@@ -4449,7 +4285,7 @@ def _replace_cleanup(job: dict, uctx: dict) -> None:
         return
     new = [a for a in now if str(a["account_id"]) not in pre_ids]
     still_old = [a for a in now if str(a["account_id"]) in old_ids]
-    st.markdown('<div class="h-sec">Remove the old account</div>', unsafe_allow_html=True)
+    _sec("Remove the old account")
     if not new:
         st.error("RMS does not show a new account after the import, so the old account has NOT been touched. "
                  "Check the import in RMS, then press Check again.")
@@ -4557,7 +4393,7 @@ def _step_run():
                     + ", ".join(f"{p['name'] or p['number']}" for p in ps_[:8]) + (" ..." if len(ps_) > 8 else "") + ".")
             pick = st.radio("What should happen to what is already in it?",
                             ["Add this quote alongside it", f"Delete all {len(ps_)} portfolio(s) first, then import (replace)"],
-                            index=1 if (tgt or {}).get("clear_first") else 0, key=f"edm_mode_{ss['nonce']}")
+                            index=1 if (tgt or {}).get("clear_first") else 0, horizontal=True, key=f"edm_mode_{ss['nonce']}")
             wipe = pick.startswith("Delete")
             if wipe:
                 wipe = st.checkbox(f"Yes - permanently delete all {len(ps_)} portfolio(s), their accounts and locations from {edm_name}",
@@ -4573,8 +4409,7 @@ def _step_run():
         failed = ss.get("geo_failed") or []
         _gc = _geo.counts(ss.get("preview_rows") or [])
         if _gc["excluded"]:
-            st.info(f"{_gc['excluded']} location(s) are being sent without coordinates - RMS geocodes them itself during the "
-                    "geocode + hazard step. (Change this on step 2.)")
+            st.caption(f"{_gc['excluded']} location(s) go without coordinates, so RMS geocodes them (change this in step 2).")
         allow = True
         if failed:
             st.warning(f"{len(failed)} location(s) have no coordinates. RMS can geocode them during the analysis.")
@@ -4588,8 +4423,7 @@ def _step_run():
                        disabled=(not allow) or wipe_pending)
         if c2.button("Back", width="stretch", key="run_prev"):
             _goto(S_GEO)
-        st.caption("One click does the lot: creates the EDM and portfolio, uploads and imports the files, confirms every "
-                   "location arrived, then runs geocode + hazard (as one job) and the earthquake analysis"
+        st.caption("Creates the EDM, imports, checks every location arrived, then runs geocode, hazard and the analysis"
                    + (", and copies the other layers." if len(defs) > 1 else "."))
         if go:
             if not rms_import_api_key:
@@ -5362,15 +5196,13 @@ def _update_compare_panel() -> None:
                 st.dataframe(d[key], hide_index=True, width="stretch", height=int(min(38 + 35 * len(d[key]), 220)))
 
 
-def _inforce_notice(state, ns: str = "") -> None:
-    """Which in-force portfolio Marginal Impact used - and why it may not have run, or used another one."""
-    if not ns:
-        st.markdown(f"**Marginal impact compares against:** {_h.escape(_inforce_describe(INFORCE))}", unsafe_allow_html=False)
+def _inforce_notice(state, ns: str = "", foot=None) -> None:
+    """Which in-force portfolio Marginal Impact used - and why it may not have run, or used another one. Warnings are written here, the
+    detail in `foot` (a container under the results)."""
     for w_ in (state or {}).get("mi_warnings") or []:
         st.warning(w_)
     if state and state.get("mi_error"):
-        st.warning("Marginal impact could not be calculated, but everything else was pulled and saved. "
-                   + str(state["mi_error"]) + " Choose the in-force portfolio on the In-force page, then open "
+        st.warning("**No marginal impact:** " + str(state["mi_error"]) + " The rest was pulled and saved. Choose the in-force portfolio, then "
                    "**Refresh from RMS** below.")
     if not (state and state.get("stage") == "done"):
         return
@@ -5385,8 +5217,8 @@ def _inforce_notice(state, ns: str = "") -> None:
     mismatch = not (ids & _inforce_ids(INFORCE))
     if mismatch:
         what = _inforce_describe(used) if used else "analysis " + ", ".join(sorted(ids))
-        st.warning(f"These saved results compare against a different in-force portfolio ({what}), not the one chosen now.")
-    with st.expander("Marginal impact details" + ("  -  uses a different in-force portfolio" if mismatch else "")):
+        st.warning(f"**Different in-force portfolio:** these results compare against {what}, not the one chosen now.")
+    with (foot or st.container()), st.expander("Marginal impact details"):
         mi = (state.get("bundle") or {}).get("mi") or {}
         im = state.get("inforce_meta") or {}
         st.markdown(f"- Quote analysis: **{state.get('quote_id')}**\n"
@@ -5513,11 +5345,16 @@ def _layer_results(i: int, ld: dict, defs: list, notes: str) -> None:
               job=job or {"edm_name": ""}, pstate=pstate, on_done=_done, inforce_desc=_inforce_describe(INFORCE),
               quote_hint=(f"analysis {ovr} (chosen in RMS EDMs)" if ovr else ""), ns=ns, show_options=(i == 0),
               layer_label=(ld["name"] if len(defs) > 1 else ""))
-    _inforce_notice(state, ns)
+    if not have:
+        _inforce_notice(state, ns)
     if have:
+        head, body, foot = st.container(), st.container(), st.container()
+        with head:
+            _inforce_notice(state, ns, foot)
         note = f"Saved {_uk(state['from_library'])}" if state.get("from_library") else ""
         try:
-            render_results(state, (job or {}).get("edm_name", ""), note, ns)
+            with body:
+                render_results(state, (job or {}).get("edm_name", ""), note, ns)
         except Exception as exc:                       # noqa: BLE001
             if type(exc).__name__ in ("RerunException", "StopException"):
                 raise
@@ -5527,7 +5364,7 @@ def _layer_results(i: int, ld: dict, defs: list, notes: str) -> None:
                 ss.pop(sk, None)
                 ss["auto_pull_layers"] = set(ss.get("auto_pull_layers") or set()) | {i}
                 st.rerun()
-        with st.expander("Refresh from RMS"):
+        with foot, st.expander("Refresh from RMS"):
             render_pull_panel(auto=False, **kw)
     else:
         render_pull_panel(auto=auto, **kw)
@@ -5541,7 +5378,17 @@ def _step_results():
     draft = ss["draft"]
     defs = _layer_defs(draft)
     job = ss.get("rms_import_job")
-    notes = _notes_box()
+    main, foot = st.container(), st.container()            # the results first; notes, email and backup under them
+    with foot:
+        notes = _notes_box()
+    with main:
+        _results_main(defs, notes)
+    state = ss.get("res_state")
+    if state and state.get("stage") == "done":
+        _results_foot(state, job, draft)
+
+
+def _results_main(defs: list, notes: str) -> None:
     if len(defs) > 1:
         _layer_summary_table(defs)
         tabs = st.tabs([d["name"] or f"Layer {i + 1}" for i, d in enumerate(defs)])
@@ -5550,8 +5397,11 @@ def _step_results():
                 _layer_results(i, d, defs, notes)
     else:
         _layer_results(0, defs[0], defs, notes)
-    state = ss.get("res_state")
-    if state and state.get("stage") == "done":
+
+
+def _results_foot(state: dict, job, draft: dict) -> None:
+    """Under the results: email them, and a backup file of the account."""
+    if state:
         try:
             _email_panel(state, (job or {}).get("edm_name", ""))
         except Exception as exc:                       # noqa: BLE001
@@ -5560,7 +5410,8 @@ def _step_results():
             st.warning(f"The email panel hit a problem ({type(exc).__name__}: {str(exc)[:160]}). The results are not affected.")
         if ss.get("acct_id"):
             try:
-                _bk = STORE.export_one_bytes(ss["acct_id"])
+                _bk = _once("acct_backup", (ss["acct_id"], str(ss.get("persist_token")), (ss.get("save_info") or {}).get("t")),
+                            lambda: STORE.export_one_bytes(ss["acct_id"]))
                 if _bk:
                     st.download_button("Download a backup file of this account", data=_bk, key="bk_dl_acct",
                                        file_name=f"ANV_{(draft['account'].get('Account Key') or 'account')}_{datetime.now():%Y%m%d_%H%M}.json",
@@ -5577,7 +5428,6 @@ def _workspace_view():
         _save(include_results=True)
         if not _rs.get("_persisted"):
             ss["_persist_retry_at"] = time.time() + 20
-    _storage_banner()
     a = ss["draft"]["account"]
     status = _derive_status()
     title = _h.escape(a["Account Key"] or "New quote")
@@ -5601,6 +5451,9 @@ def _workspace_view():
     if "ws_step_req" in ss:
         ss["ws_step"] = ss.pop("ws_step_req")
     ss.setdefault("ws_step", S_QUOTE)
+    _far = {"Complete": 4, "Analysed": 3, "In RMS": 2, "Geocoded": 1}.get(status, 0)              # how many of the steps are behind us
+    st.markdown("<style>" + "".join(f'.st-key-ws_step button:nth-of-type({k})::before {{ background: var(--ok); border-color: var(--ok); }}'
+                                    for k in range(1, _far + 1)) + "</style>", unsafe_allow_html=True)
     if hasattr(st, "segmented_control"):
         pick = st.segmented_control("Step", SECTION_STEPS, key="ws_step", label_visibility="collapsed")
     else:
@@ -5611,26 +5464,14 @@ def _workspace_view():
     step = pick
     ss["_entered_quote"] = (step == S_QUOTE and ss.get("_last_step") != S_QUOTE)
     ss["_last_step"] = step
-    st.markdown("")
-    if step == S_QUOTE:
-        _step_quote()
-    elif step == S_GEO:
-        _step_geocode()
-    elif step == S_RUN:
-        _step_run()
-    else:
-        _step_results()
+    name, draw = {S_QUOTE: ("quote", _step_quote), S_GEO: ("geocode", _step_geocode), S_RUN: ("run", _step_run)}.get(step, ("results", _step_results))
+    with st.container(key=f"scr_{name}"):
+        draw()
 
 
-if ss.get("view") == "library":
-    _library_view()
-elif ss.get("view") == "start":
-    _start_view()
-elif ss.get("view") == "edms":
-    _edm_view()
-elif ss.get("view") == "inforce":
-    _inforce_view()
-elif ss.get("view") == "settings":
-    _settings_view()
+_VIEWS = {"library": _library_view, "start": _start_view, "edms": _edm_view, "inforce": _inforce_view, "settings": _settings_view}
+if ss.get("view") in _VIEWS:
+    with st.container(key=f"scr_{ss['view']}"):
+        _VIEWS[ss["view"]]()
 else:
     _workspace_view()
