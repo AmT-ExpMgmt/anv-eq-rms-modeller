@@ -33,7 +33,7 @@ FIELDS = [
     ("LONGITUDE", "Longitude", "Address", ["longitude", "lon", "lng", "long", "x coordinate"]),
     ("LOCNAME", "Location name", "Address", ["locname", "location name", "site name", "property name", "risk name", "insured name"]),
     ("STREETNAME", "Street address", "Address",
-     ["street", "street address", "address", "address 1", "address line 1", "addr", "location address", "site address",
+     ["street", "streetname", "street address", "address", "address 1", "address line 1", "addr", "location address", "site address",
       "risk address", "property address", "street name", "location street", "premises address"]),
     ("CITY", "City", "Address", ["city", "town", "municipality", "location city"]),
     ("COUNTY", "County", "Address", ["county", "parish", "admin2", "county name"]),

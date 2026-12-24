@@ -24,6 +24,7 @@ from rms_results import Creds, Http
 NONE_OPT = "(not in my file)"
 CORE_SHOW = ["LOCNAME", "STREETNAME", "CITY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction", "Occupancy",
              "Number of Stories", "Year Built (YYYY)", "Floor Area (SQ FT)"]
+DEDUCTIBLES = ["Site Deductible", "Combined Deductible", "Buildings Deductible", "Contents Deductible", "BI deductible"]
 
 
 def _money(v) -> str:
@@ -121,7 +122,11 @@ def _mapping_ui(raw: pd.DataFrame, header_found: bool, key: str, memory_path, cu
         flags.append(f"{s['review']} flagged to review the value (below the minimum $/sq ft)")
     st.markdown(f"**{s['rows']:,} locations** · total value **{_money(s['tiv'])}**" + (" · " + ", ".join(flags) if flags else ""))
     if len(built):
-        st.dataframe(built[[c for c in CORE_SHOW if c in built.columns]].head(10), hide_index=True, width="stretch")
+        show = [c for c in CORE_SHOW if c in built.columns]
+        at = show.index("BI") + 1
+        show[at:at] = [c for c in DEDUCTIBLES if mapping.get(c)]             # beside the values, so they are in view
+        st.dataframe(built[show].head(10), hide_index=True, width="stretch",
+                     column_config={c: st.column_config.NumberColumn(step=0.0001, format="%g") for c in DEDUCTIBLES})
 
     remember = st.checkbox("Remember this column layout for next time", value=True, key=f"{key}_remember_{sig}")
     out = None

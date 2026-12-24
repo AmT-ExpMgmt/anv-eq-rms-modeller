@@ -1,7 +1,15 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.8
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v21.9
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v21.9
+
+* A location sent with the geocoder's coordinates now also carries the geographic ids RMS fills in when it geocodes: `LOCNCODE`,
+  `COUNTYCODE`, `SUBCRESTA`, `COUNTRYGEOID`, `ADMIN1EXTGEOID`, `ADMIN2EXTGEOID`, `POSTCODEEXTGEOID`, `TOWNEXTGEOID`, `UGID` and
+  `GEOPRODUCTVERSION` (whichever the geocoders return). Before, RMS skipped its geocode for these locations and the ids stayed empty.
+* Deductibles show in the import preview when a column is mapped to them, and as typed (0.02, not 0) in the locations table.
+* A `STREETNAME` column is matched to the street address. The line of business is always `ANV_PacificPoint` and is not asked for.
 
 ## New in v21.8 - geocoder match details in the LOC file
 

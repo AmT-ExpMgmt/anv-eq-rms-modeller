@@ -17,7 +17,7 @@ those rows, so it is saved with the quote and survives a restart:
     Geo Data Source / Geo Match Code / Geo Loc Code / Geo Confidence   what the geocoder said about its match (see GEO_INFO)
 
     ensure_rows(rows)                 add the fields above (idempotent; older saved quotes get them too)
-    geo_info(payload)                 the four GEO_INFO fields from a geocoder response
+    geo_info(payload)                 the GEO_INFO fields from a geocoder response
     merge_details(info, details, lat, lon)   add the location code and confidence from Risk Modeler's address geocode
     apply_to_loc(loc_df, rows)        write LATITUDE / LONGITUDE / ADDRMATCH / Resolution Type and the GEO_INFO columns into the LOC table
     set_include / set_include_all     send / do not send coordinates
@@ -48,7 +48,19 @@ LON_RANGE = (-180.0, -64.0)
 GEO_INFO = (("Geo Match Code", "GEOMATCHCODE", "geoMatchCode"),
             ("Geo Loc Code", "GEOLOCCODE", "geoLocationCode"),
             ("Geo Data Source", "GEODATASOURCE", "geoDataSourceId"),
-            ("Geo Confidence", "GEOCONFIDENCE", "geoResolutionConfidence"))
+            ("Geo Confidence", "GEOCONFIDENCE", "geoResolutionConfidence"),
+            # The geographic identifiers RMS fills in when it geocodes. A location sent with coordinates skips that step, so without
+            # these it reaches the analysis with no county code, census tract or area ids.
+            ("Geo Tract", "LOCNCODE", "locationCode"),
+            ("Geo County Code", "COUNTYCODE", "admin2Code"),
+            ("Geo Subcresta", "SUBCRESTA", "zone2Code"),
+            ("Geo Country Id", "COUNTRYGEOID", "countryGeoId"),
+            ("Geo State Id", "ADMIN1EXTGEOID", "admin1GeoId"),
+            ("Geo County Id", "ADMIN2EXTGEOID", "admin2GeoId"),
+            ("Geo Postcode Id", "POSTCODEEXTGEOID", "postalCodeGeoId"),
+            ("Geo City Id", "TOWNEXTGEOID", "cityGeoId"),
+            ("Geo Ugid", "UGID", "ugid"),
+            ("Geo Product Version", "GEOPRODUCTVERSION", "geoProductVersion"))
 GEO_NOTE = "Geo Info Note"               # why a location has no location code / confidence ('' = it has them)
 SAME_POINT_FT = 50.0                     # the two geocoders agree when their points are this close
 GEO_DATA_SOURCES = {0: "Failed", 4: "Parcel", 8: "Street", 16: "Building", 32: "GLM", 64: "Tabular"}

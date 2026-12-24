@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.8 · 24 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v21.9 · 24 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -48,8 +48,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v21.8-geo-info"
-BUILD_LABEL = "v21.8 · 24 Dec 2026"
+BUILD_ID = "v21.9-geo-ids"
+BUILD_LABEL = "v21.9 · 24 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -363,6 +363,7 @@ class RmsAnalysisApi:
         self.session.verify = verify
         self._resource_group_id = None
         self._resource_group_id_fetched = False
+        self._geocode_unknown = []
 
     def _get(self, url, retries=ANALYSIS_MAX_RETRIES):
         last_exc = None
@@ -444,14 +445,27 @@ class RmsAnalysisApi:
     def geocode_address(self, street, city, county, state_code, postal) -> tuple:
         """Risk Modeler's geocode of one address (it stores nothing). Unlike /li/geocode it is documented to return geoLocationCode and
         geoResolutionConfidence. -> (payload | None, error text)."""
-        body = {"country": {"countryCode": "US", "countryScheme": "ISO2A", "countryRmsCode": "US"},
+        body = {"country": {"countryScheme": "ISO2A", "countryRmsCode": "US"},
                 "streetAddress": street, "cityName": city, "admin2Name": county, "admin1Code": state_code, "postalCode": postal}
         body = {k: v for k, v in body.items() if v}
-        status, text, _ = self._post(f"https://{self.host}/riskmodeler/v1/locations/geocode", json.dumps(body), retries=1)
-        payload = self._safe_json(text)
-        if 200 <= status < 300 and isinstance(payload, (dict, list)):
-            return payload, ""
-        return None, f"Risk Modeler geocode: HTTP {status} - {text[:200]}"
+        text, status = "", 0
+        for _ in range(8):
+            for path in self._geocode_unknown:                       # fields RMS has already said it does not know
+                node, *rest = path.split(".")
+                if not rest:
+                    body.pop(node, None)
+                elif isinstance(body.get(node), dict):
+                    body[node].pop(rest[-1], None)
+            status, text, _hdr = self._post(f"https://{self.host}/riskmodeler/v1/locations/geocode", json.dumps(body), retries=1)
+            payload = self._safe_json(text)
+            if 200 <= status < 300 and isinstance(payload, (dict, list)):
+                return payload, ""
+            bad = re.search(r"recognize the field ([A-Za-z0-9_.]*[A-Za-z0-9_])", text)
+            if status != 400 or not bad or bad.group(1) in self._geocode_unknown:
+                break
+            self._geocode_unknown.append(bad.group(1))               # leave it out and ask again
+        left_out = f" (fields left out: {', '.join(self._geocode_unknown)})" if self._geocode_unknown else ""
+        return None, f"Risk Modeler geocode: HTTP {status} - {text[:200]}{left_out}"
 
     def submit_geocode_job(self, edm_name: str, portfolio_id: str, engine_type: str,
                             engine_version: str, skip_prev_geocoded: bool) -> tuple[str, str]:
@@ -1010,7 +1024,8 @@ ACC_HEADERS = [
 LOC_HEADERS = [
     "ACCNTNUM","LOCNUM","LOCNAME","STREETNAME","CITY","COUNTY","CRESTA","STATE","STATECODE","POSTALCODE",
     "LATITUDE","LONGITUDE","ADDRMATCH","Resolution Type",
-    "GEOMATCHCODE","GEOLOCCODE","GEODATASOURCE","GEOCONFIDENCE","CNTRYSCHEME","CNTRYCODE",
+    "GEOMATCHCODE","GEOLOCCODE","GEODATASOURCE","GEOCONFIDENCE","LOCNCODE","COUNTYCODE","SUBCRESTA","COUNTRYGEOID",
+    "ADMIN1EXTGEOID","ADMIN2EXTGEOID","POSTCODEEXTGEOID","TOWNEXTGEOID","UGID","GEOPRODUCTVERSION","CNTRYSCHEME","CNTRYCODE",
     "NUMBLDGS","BLDGSCHEME","BLDGCLASS","OCCSCHEME","OCCTYPE","YEARBUILT","NUMSTORIES",
     "INCEPTDATE","EXPIREDATE","EQCV1DED","EQCV1DCUR","EQCV1VAL","EQCV1VCUR","EQCV2DED",
     "EQCV2DCUR","EQCV2VAL","EQCV2VCUR","EQCV2CVM","EQCV3DED","EQCV3DCUR","EQCV3VAL",
@@ -1037,6 +1052,9 @@ def safe_year(v):
     return f"1/1/{year}" if year else "1/1/9999"
 
 
+DEFAULT_LOB = "ANV_PacificPoint"          # every quote is this line of business, so it is not asked for
+
+
 def build_acc_row(account):
     """Builds one ACC row dict, ported field-by-field from the live ACC sheet formulas (ACC!A2:AC2).
     BLANDEDCUR is intentionally left blank - the source ACC!Y2 formula contains a broken #REF!."""
@@ -1048,7 +1066,7 @@ def build_acc_row(account):
     row["ACCNTSTAT"] = "QUOTE" if account_key else ""
     row["UWRITRNAME"] = account.get("Underwriter Initials", "")
     row["POLICYNUM"] = account.get("Layer Name", "")
-    row["LOBNAME"] = account.get("Line of Business", "")
+    row["LOBNAME"] = account.get("Line of Business") or DEFAULT_LOB
     row["INCEPTDATE"] = account.get("Inception Date")
     row["EXPIREDATE"] = account.get("Expiry Date")
     row["UNDCOVAMT"] = safe_num(account.get("Attachment"))
@@ -2070,7 +2088,7 @@ def _qp_id(value: str = "") -> None:
 
 def _blank_draft() -> dict:
     return {
-        "account": {"Account Key": "", "Layer Name": "", "Underwriter Initials": "", "Line of Business": "",
+        "account": {"Account Key": "", "Layer Name": "", "Underwriter Initials": "", "Line of Business": DEFAULT_LOB,
                     "Inception Date": date.today().isoformat(),
                     "Expiry Date": (date.today() + timedelta(days=365)).isoformat(),
                     "Share %": 100.0, "Premium": 0, "Policy Limit": 0, "Attachment": 0, "Min Ded": 0, "Max Ded": 0},
@@ -3258,17 +3276,16 @@ def _step_quote():
 
     # ---- policy ----
     _sec("Policy")
-    r1 = st.columns([2, 1, 2])
+    r1 = st.columns([2, 1])
     account_key = r1[0].text_input("Account key", value=a["Account Key"], placeholder="ABC123", key=f"q_key_{n}",
                                    help="The account name, e.g. ABC123 - used for the first layer as typed. Other layers become <layer>_ABC123.")
     underwriter = r1[1].text_input("Underwriter", value=a["Underwriter Initials"], placeholder="TR", key=f"q_uw_{n}")
-    lob = r1[2].text_input("Line of business", value=a["Line of Business"], placeholder="ANV_PacificPoint", key=f"q_lob_{n}")
     r2 = st.columns(4)
     inception_date = r2[0].date_input("Inception", value=date.fromisoformat(a["Inception Date"]), format="DD/MM/YYYY",
                                       key=f"q_inc_{n}")
     expiry_date = r2[1].date_input("Expiry", value=date.fromisoformat(a["Expiry Date"]), format="DD/MM/YYYY", key=f"q_exp_{n}",
                                    help="Defaults to one year after today - change it to match the policy.")
-    a["Account Key"], a["Underwriter Initials"], a["Line of Business"] = account_key.strip(), underwriter.strip(), lob.strip()
+    a["Account Key"], a["Underwriter Initials"] = account_key.strip(), underwriter.strip()
     a["Inception Date"], a["Expiry Date"] = inception_date.isoformat(), expiry_date.isoformat()
     _layers_editor(draft, n)
 
@@ -3307,6 +3324,9 @@ def _step_quote():
 
     number_cfg = {f: st.column_config.NumberColumn(min_value=0, max_value=LARGE_NUMBER_MAX, step=1, format="localized")
                   for f in LARGE_NUMBER_FIELDS if f not in _L.VALUE_COLS}      # 10,000,000
+    number_cfg.update({f: st.column_config.NumberColumn(min_value=0, max_value=LARGE_NUMBER_MAX, step=0.0001, format="%g",
+                                                        help="Below 1 = a share of the value (0.02 is 2%). 1 or more = dollars.")
+                       for f in LARGE_NUMBER_FIELDS if f.lower().endswith("deductible")})
     _labels = {"LOCNAME": "Location name", "STREETNAME": "Street", "CITY": "City", "COUNTY": "County", "STATE": "State", "ZIPCODE": "ZIP"}
     text_cfg = {f: st.column_config.TextColumn(_labels.get(f, f)) for f in TEXT_FIELDS}
     core = ["LOCNAME", "STREETNAME", "CITY", "COUNTY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
