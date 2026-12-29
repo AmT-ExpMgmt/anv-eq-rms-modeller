@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html as _html
 import math
+import time
 from datetime import datetime
 
 import pandas as pd
@@ -726,23 +727,73 @@ def render_results(state, edm_name="", saved_note="", ns=""):
 GROUPING_TYPICAL_S = 300          # a grouping job usually takes a few minutes: the estimate fills over about 5 minutes
 
 
-def _grouping_bar(g: dict) -> None:
-    """Loading bar for the Grouping / Portfolio Impact job. Uses the percentage RMS reports when it gives one; otherwise an
-    estimate from the time elapsed, which never reaches 100 % until the results are actually read."""
-    import time as _t
-    elapsed = max(0.0, _t.time() - float(g.get("started") or _t.time()))
-    mins, secs = divmod(int(elapsed), 60)
-    took = f"{mins} min {secs:02d} s" if mins else f"{secs} s"
-    status = str(g.get("status") or "")
-    if g.get("group_id") or status in ("FINISHED", "READING RESULTS"):
-        frac, label = 0.97, f"Portfolio impact: reading the grouped results ({took})"
-    elif g.get("progress") is not None:
-        frac = float(g["progress"]) / 100.0
-        label = f"Portfolio impact: grouping {g['progress']:.0f}% ({status.lower() or 'running'}, {took})"
-    else:
-        frac = 0.05 if status in ("QUEUED", "PENDING", "SUBMITTED") else min(0.9, 0.1 + 0.8 * elapsed / GROUPING_TYPICAL_S)
-        label = f"Portfolio impact: grouping {status.lower() or 'running'} - about {frac:.0%} (estimated), {took}"
-    st.progress(max(0.0, min(1.0, frac)), text=label)
+PULL_STEPS = (("quote", "Quote losses", 10), ("rds", "RDS events", 5), ("locs", "Locations", 60), ("top", "Top locations", 5),
+              ("inforce", "In-force portfolio", 15), ("impact", "Marginal impact", 0), ("report", "Report", 5))          # key, name, share of the reading
+
+
+class PullProgress:
+    """How far a pull is: one bar for all of it and a line per part. Reading counts for the first half when RMS then has a grouping job to run,
+    else for all of it. The bar never goes back, and is only full once the results are on the screen."""
+    def __init__(self, keys, title="Pulling results", hazards=False):
+        self.keys, self.title, self.hazards = [k for k, _n, _w in PULL_STEPS if k in keys], title, hazards
+        self.state = {k: "pend" for k in self.keys}
+        self.note, self.frac, self.t0, self.share, self.about = dict.fromkeys(self.keys, ""), 0.0, time.time(), 0.0, False
+        self.state[self.keys[0]] = "act"
+
+    def report(self, parts: dict) -> None:
+        for k, (state, *n) in parts.items():
+            if k not in self.state:
+                continue
+            if k == "impact":                                      # it starts when everything before it has been read
+                self.state.update({x: "done" for x in self.keys if x not in ("impact", "report")})
+            self.state[k] = state
+            if k == "locs":
+                done, total = n or (0, 0)
+                self.share = done / total if total else 0.0
+                self.note[k] = (f"{done:,} of {total:,}" if total else "reading the list") + (", with hazards" if self.hazards and total else "")
+        self._move()
+
+    def _move(self) -> None:
+        w = {k: x for k, _n, x in PULL_STEPS if k in self.state}
+        read = sum(x * (1.0 if self.state[k] == "done" else self.share if k == "locs" else 0.0) for k, x in w.items()) / (sum(w.values()) or 1)
+        self.frac = max(self.frac, min(0.98, read * (0.5 if "impact" in self.state else 1.0)))
+
+    def grouping(self, g: dict) -> None:
+        """The grouping job: the percentage RMS gives, else an estimate from the time it has taken (and it says so)."""
+        self.report({"impact": ("act",)})
+        self.title = "Calculating marginal impact"
+        status, self.about = str(g.get("status") or ""), False
+        if g.get("group_id") or status in ("FINISHED", "READING RESULTS"):
+            f, self.note["impact"] = 0.95, "reading the combined results"
+        elif g.get("progress") is not None:
+            f, self.note["impact"] = float(g["progress"]) / 100, f"RMS is combining the quote with the in-force, {float(g['progress']):.0f}%"
+        elif status in ("QUEUED", "PENDING", "SUBMITTED"):
+            f, self.note["impact"] = 0.03, "waiting for its turn in RMS"
+        else:
+            took = max(0.0, time.time() - float(g.get("started") or time.time()))
+            f, self.about, self.note["impact"] = min(0.9, 0.1 + 0.8 * took / GROUPING_TYPICAL_S), True, "RMS is combining the quote with the in-force"
+        self.frac = max(self.frac, 0.5 + 0.48 * min(1.0, max(0.0, f)))
+
+    def writing(self) -> None:
+        self.state.update({k: "done" for k in self.keys if k != "report"})
+        self.state["report"], self.title, self.about, self.frac = "act", "Preparing the report", False, 0.98
+        self.note["impact"] = ""
+
+    def failed(self) -> None:
+        self.title = "Could not pull results"
+        self.state.update({k: "fail" for k, v in self.state.items() if v == "act"})
+
+    def html(self) -> str:
+        bad = "fail" in self.state.values()
+        mins, secs = divmod(int(time.time() - self.t0), 60)
+        pct = f"{self.frac * 100:.0f}"
+        names = {k: n for k, n, _w in PULL_STEPS}
+        rows = "".join(f'<div class="pull-row {self.state[k]}"><i></i><b>{names[k]}</b><span>{_e(self.note[k] or {"act": "working", "fail": "stopped here"}.get(self.state[k], ""))}</span></div>'
+                       for k in self.keys)
+        return (f'<div class="pull{" bad" if bad else ""}"><div class="pull-top"><div>{_e(self.title)}</div><strong>{"about " if self.about else ""}{pct}%</strong></div>'
+                f'<div class="pull-bar" role="progressbar" aria-label="{_e(self.title)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{pct}"><div style="width:{max(2.0, self.frac * 100):.1f}%"></div></div>'
+                f'<div class="pull-took">{f"{mins} min {secs:02d} s" if mins else f"{secs} s"}</div><div class="pull-rows">{rows}</div></div>')
+
 
 # ---------------------------------------------------------------------------
 def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", grouping_rg_id="", inforce_id="",
@@ -813,25 +864,36 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
             "force_regroup": force, "resume_group": {"job_url": _qp("gj"), "key": _qp("gk")},
             "loc_fallback": _loc_fallback(loc_df, acct),
         }
-        box = st.status("Pulling results...", expanded=True)
-        pull_log = []
+        want = {"quote", "rds", "report"} | {k for k, on in (("locs", run_loc), ("top", run_top), ("inforce", run_mi), ("impact", run_mi)) if on}
+        prog = PullProgress(want, "Pulling results" + (f" - {layer_label}" if layer_label else ""), hazards=run_haz)
+        box, pull_log, drawn = st.empty(), [], [""]
 
-        def _log(msg):
-            pull_log.append(msg)
-            box.write(msg)
-        ctx["progress"] = lambda done, total: box.update(label=f"Looking up locations: {done:,} of {total:,}") if total else None
+        def _draw():
+            h = prog.html()
+            if h != drawn[0]:                                       # nothing is sent to the page when nothing has moved
+                drawn[0] = h
+                box.markdown(h, unsafe_allow_html=True)
+
+        def _report(parts):
+            prog.report(parts)
+            _draw()
+        ctx["report"] = _report
+        _draw()
         try:
-            new_state = pull_quote_stage(Http(verify), creds, ctx, log=_log)
+            new_state = pull_quote_stage(Http(verify), creds, ctx, log=pull_log.append)
             new_state.update(log=pull_log, creds=creds, verify=verify, account_key=acct,
                              pulled_at=datetime.now().strftime("%d/%m/%Y %H:%M"))
             ss_.pop(EK, None)
             if new_state["stage"] == "done":
+                prog.writing()
+                _draw()
                 _attach_workbook(new_state)
-                box.update(label="Results ready", state="complete")
             else:
                 g = new_state["group"]
                 _qp_set(gj=g["job_url"], gk=f"{g['portfolio_id']}_{g['quote_id']}")     # survives a refresh
-                box.update(label="Grouping job running - checking automatically...", state="running")
+                prog.grouping(g)
+                _draw()
+                ss_[f"res_prog{ns}"] = prog
             ss_[SK] = new_state
             if new_state["stage"] == "done" and on_done:
                 on_done(new_state)
@@ -840,7 +902,11 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
         except Exception as exc:                                    # noqa: BLE001
             if type(exc).__name__ in ("RerunException", "StopException"):
                 raise
-            box.update(label="Could not pull results", state="error")
+            prog.failed()
+            _draw()
+            if pull_log:
+                with st.expander("What was done before it stopped"):
+                    st.code("\n".join(map(str, pull_log)), language=None)
             ss_[EK] = str(exc)
             ss_.pop(SK, None)
 
@@ -855,16 +921,22 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
     if not state:
         return
     if state["stage"] == "grouping":
-        if st.button("Stop watching this grouping job", key=f"res_stop{ns}"):
-            ss_.pop(SK, None)
-            st.rerun()
+        prog = ss_.get(f"res_prog{ns}")
+        if prog is None:
+            prog = ss_[f"res_prog{ns}"] = PullProgress({k for k, _n, _w in PULL_STEPS})
 
-        @st.fragment(run_every="10s")
+        @st.fragment(run_every="2s")                                 # the bar moves every 2 s; RMS is asked every 10 s
         def _poll():
             s = ss_[SK]
-            if s["stage"] == "grouping":
+            slot = st.empty()
+            if s["stage"] == "grouping" and time.time() >= s["group"].get("ask_at", 0):
+                prog.grouping(s["group"])
+                slot.markdown(prog.html(), unsafe_allow_html=True)              # stays in place while RMS is asked
                 s = advance_grouping(Http(s["verify"]), s["creds"], s, log=s["log"].append)
+                s["group"]["ask_at"] = time.time() + 9.5
                 if s["stage"] == "done":
+                    prog.writing()
+                    slot.markdown(prog.html(), unsafe_allow_html=True)
                     _attach_workbook(s)
                 ss_[SK] = s
             if s["stage"] != "grouping":
@@ -873,19 +945,18 @@ def render_pull_panel(*, host, li_api_key, risk_api_key, grouping_api_key="", gr
                     on_done(s)
                 st.rerun(scope="app")
             g = s["group"]
-            _grouping_bar(g)
-            if g["status"] == "READING RESULTS":
-                st.info(f"RMS has finished the grouping (analysis {g.get('group_id')}) and is making its curves available - "
-                        f"trying again every 10 s (try {g.get('read_tries', 0)} of 18).")
-            else:
-                st.info(f"Grouping job **{g['status']}** - check {g['polls']} (every 10 s). "
-                        f"Quote {g['quote_id']} + in-force {g['portfolio_id']}."
-                        + (" Picked up an existing job." if g.get("resumed") else "")
-                        + " A grouping job usually takes a few minutes; you can leave this page open or come back and press "
-                          "Pull results again - the job keeps running in RMS and will be picked up.")
-            st.caption(f"job url: {g.get('job_url') or '-'}  |  name: {g.get('group_name')}  |  last reply: "
-                       f"{(g.get('last_resp') or '')[:200] or '-'}")
+            prog.grouping(g)
+            slot.markdown(prog.html(), unsafe_allow_html=True)
+            st.caption("This usually takes a few minutes. You can leave this page: the job keeps running in RMS, and Pull results picks it up again.")
+            with st.expander("Details"):
+                st.caption(f"Quote {g['quote_id']} + in-force {g['portfolio_id']}. Status {g['status']}, check {g['polls']} (every 10 s)."
+                           + (f" Reading analysis {g['group_id']}, try {g.get('read_tries', 0)} of 18." if g.get("group_id") else "")
+                           + (" Picked up an existing job." if g.get("resumed") else ""))
+                st.caption(f"Job: {g.get('job_url') or '-'}  |  name: {g.get('group_name')}  |  last reply: {(g.get('last_resp') or '')[:200] or '-'}")
         _poll()
+        if st.button("Stop watching this grouping job", key=f"res_stop{ns}"):
+            ss_.pop(SK, None)
+            st.rerun()
     elif state["stage"] == "failed":
         _qp_set(gj="", gk="")
         st.error(state.get("error", "Failed."))

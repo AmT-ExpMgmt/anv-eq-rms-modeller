@@ -55,7 +55,7 @@ def test_a_missing_inforce_keeps_the_rest(monkeypatch):
 def test_the_page_is_only_written_to_from_the_calling_thread():
     import threading
     who, seen = threading.get_ident(), []
-    R.pull_quote_stage(R.Http(), C, {**CTX, "progress": lambda d, t: seen.append(threading.get_ident())}, lambda m: seen.append(threading.get_ident()))
+    R.pull_quote_stage(R.Http(), C, {**CTX, "report": lambda parts: seen.append(threading.get_ident())}, lambda m: seen.append(threading.get_ident()))
     assert set(seen) == {who}
 
 
@@ -92,3 +92,33 @@ def test_library_copies(tmp_path, monkeypatch):
     assert ids[0] not in ar.vaults()[0][1].metas()
     folder = ar.write_run("A", "2026-12-24_000000", record={"r": 1}, files={"acc_csv": "a", "loc_csv": "b"}, inputs={"x": 1}, run={}, results=None)
     assert {p.name for p in folder.iterdir()} == {"ACC.csv", "LOC.csv", "inputs.json", "run.json", "run_metadata.json", "record.json"}
+
+
+def test_progress_goes_forward_only_and_reaches_every_part(monkeypatch):
+    from rms_results_ui import PULL_STEPS, PullProgress
+    monkeypatch.setenv("FAKE_LOCS", "40")
+    p, seen = PullProgress({k for k, _n, _w in PULL_STEPS}, hazards=True), []
+
+    def report(parts):
+        p.report(parts)
+        seen.append(p.frac)
+    st = R.pull_quote_stage(R.Http(), C, {**CTX, "report": report, "force_regroup": True}, lambda m: None)
+    assert seen == sorted(seen) and 0.45 < seen[-1] <= 0.5 and p.note["locs"] == "40 of 40, with hazards"
+    assert {k for k, v in p.state.items() if v == "done"} == {"quote", "rds", "locs", "top", "inforce"} and p.state["impact"] == "act"
+    g = {**st["group"], "status": "RUNNING", "progress": 60}
+    p.grouping(g)
+    assert abs(p.frac - 0.788) < 1e-6 and "about" not in p.html()
+    p.grouping({**g, "progress": 10})
+    assert abs(p.frac - 0.788) < 1e-6                                              # never back
+    p.grouping({**g, "progress": None})
+    assert "about 79%" in p.html()
+    p.writing()
+    assert p.frac == 0.98 and p.state["impact"] == "done"
+    p.failed()
+    assert "stopped here" in p.html() and 'class="pull bad"' in p.html()
+
+
+def test_a_failed_part_still_raises(monkeypatch):
+    monkeypatch.setattr(R, "fetch_analysis_data", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="Could not fetch analysis meta"):
+        pull()

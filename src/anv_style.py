@@ -179,6 +179,23 @@ table.rms-tbl tr.tot td { font-weight:600; background: var(--paper); border-top:
 .tag { display:inline-block; padding:2px 9px; border-radius:999px; font-weight:500; font-size:.78rem; line-height:1.4; } .t-red { background:var(--r-bg); color:var(--e-tx); } .t-amber { background:var(--a-bg); color:var(--a-tx); } .t-green { background:var(--g-bg); color:var(--s-tx); } .t-pink { background:var(--p-bg); color:var(--p-tx); }
 .rms-note { font-size:.84rem; color: var(--slate); margin: -2px 0 10px; }
 
+/* Pulling results: one bar for the whole job, a line for each part */
+.pull { background: var(--card); border:1px solid var(--rule); border-radius:14px; box-shadow: var(--lift2); padding: 20px 24px 14px; margin: 10px 0 12px; font-family: var(--font); }
+.pull-top { display:flex; justify-content:space-between; align-items:baseline; gap:16px; color: var(--navy); font-size:1.08rem; font-weight:500; letter-spacing:-.01em; }
+.pull-top strong { font-size:1.7rem; font-weight:300; letter-spacing:-.03em; font-variant-numeric: tabular-nums; white-space:nowrap; }
+.pull-bar { height:10px; border-radius:99px; background: var(--mist); overflow:hidden; margin: 10px 0 6px; }
+.pull-bar > div { position:relative; height:100%; min-width:10px; border-radius:99px; overflow:hidden; background: linear-gradient(90deg, var(--btn), var(--bar2)); transition: width .7s var(--ease); }
+.pull-bar > div::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.45), transparent); animation: sheen 1.7s ease-in-out infinite; }
+.pull.bad .pull-bar > div { background: var(--bad); } .pull.bad .pull-bar > div::after { display:none; }
+.pull-took { font-size:.8rem; color: var(--slate); font-variant-numeric: tabular-nums; }
+.pull-rows { display:grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 0 34px; margin-top: 10px; border-top:1px solid var(--mist); padding-top: 6px; }
+.pull-row { display:flex; align-items:center; gap:11px; padding: 7px 0; font-size:.9rem; min-width:0; } .pull-row b { font-weight:500; color: var(--navy); white-space:nowrap; } .pull-row span { color: var(--slate); font-size:.84rem; font-variant-numeric: tabular-nums; }
+.pull-row i { width:16px; height:16px; border-radius:50%; border:2px solid var(--haze); box-sizing:border-box; flex:none; position:relative; transition: background-color .3s, border-color .3s; }
+.pull-row.pend b { color: var(--slate); font-weight:400; }
+.pull-row.act i { border-color: var(--mist); border-top-color: var(--bar2); border-right-color: var(--bar2); animation: spin .9s linear infinite; }
+.pull-row.done i { background: var(--ok); border-color: var(--ok); } .pull-row.done i::after { content:""; position:absolute; left:3.5px; top:.5px; width:3px; height:6.5px; border:solid var(--card); border-width:0 2px 2px 0; transform: rotate(45deg); }
+.pull-row.fail i { background: var(--bad); border-color: var(--bad); } .pull-row.fail span { color: var(--bad); }
+
 /* Seismograph trace: shown while RMS or the geocoder is working, drawn from left to right as the work gets done */
 .pp-seismogram { border:1px solid var(--rule); background: var(--card); border-radius:14px; padding:14px 18px 12px; margin:10px 0; box-shadow: var(--lift2); }
 .pp-wave-title { display:flex; justify-content:space-between; gap:12px; font-size:.88rem; color: var(--slate); } .pp-wave-title strong { font-weight:500; font-variant-numeric: tabular-nums; color: var(--navy); }
@@ -206,6 +223,7 @@ MOTION = """
 @supports (animation-timeline: scroll()) { .st-key-nav { animation: solid linear both; animation-timeline: scroll(nearest); animation-range: 0 120px; } }
 @keyframes solid { from { background: var(--nav0); box-shadow: 0 0 0 100vmax var(--nav0); backdrop-filter: none; } }
 @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(var(--glow),.4);} 70%{box-shadow:0 0 0 8px rgba(var(--glow),0);} 100%{box-shadow:0 0 0 0 rgba(var(--glow),0);} }
+@keyframes spin { to{transform:rotate(360deg);} }
 @keyframes sweep { from{background-position:-90% 0;} to{background-position:190% 0;} }
 @keyframes sheen { from{transform:translateX(-100%);} to{transform:translateX(100%);} }
 @keyframes rise { from{opacity:0; transform:translateY(10px);} }
@@ -267,6 +285,7 @@ _DARK = """
 [data-testid="stCheckbox"] label:has(input:not(:checked)) > div:first-child:has(> div:empty) { background:var(--dash) !important; }
 [data-testid="stCheckbox"] label:has(input:checked) > div:first-child:has(> div:empty) { background:var(--btn2) !important; }
 [data-baseweb="select"] input:focus-visible { outline:none !important; }
+.stApp [data-baseweb="select"]:has(input:disabled) { opacity:.5; }
 [data-testid="stPopoverBody"] { --mist:#0E192B; }
 [data-testid="stTextInputRootElement"] button, [data-testid="stTextInputRootElement"] button * { color:var(--slate) !important; background:transparent !important; }
 [data-testid="stTooltipIcon"] svg { stroke:var(--slate) !important; }

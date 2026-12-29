@@ -1611,6 +1611,17 @@ def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
     want_locs, want_top = bool(ctx.get("run_locations")), bool(ctx.get("run_toploc"))
     said: dict = {"locs": [], "top": [], "rows": [], "inforce": []}
     count: dict = {}
+    parts: dict = {}
+    show = ctx.get("report") or (lambda _parts: None)
+
+    def got(f):
+        """The result of one part. Meanwhile this thread, the only one that may touch the page, says how far every part is."""
+        while True:
+            fin = f.done()
+            show({k: ("done" if x.done() else "act", *((count.get("done", 0), count.get("total", 0)) if k == "locs" else ())) for k, x in parts.items()})
+            if fin:
+                return f.result()
+            wait([f], timeout=0.4)
     pool = ThreadPoolExecutor(max_workers=6)
     try:
         f_q = pool.submit(fetch_analysis_data, http, c, qid)
@@ -1622,7 +1633,13 @@ def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
             f_locs.result(), said["rows"].append, count=count)) if want_locs else None
         f_in = pool.submit(_inforce_part, http, c, ctx, qid, said["inforce"].append) if ctx.get("run_mi") else None
 
-        qdata = f_q.result()
+        def rds_part():
+            d = f_q.result()
+            return pull_rds(http, c, qid, q.get("appAnalysisId") or (d or {}).get("appAnalysisId") or "", ctx["account_key"], bundle["rds_dbg"]) if d else None
+        f_rds = pool.submit(rds_part)
+        parts.update({k: f for k, f in (("quote", f_q), ("rds", f_rds), ("locs", f_rows), ("top", f_top), ("inforce", f_in)) if f is not None})
+
+        qdata = got(f_q)
         if qdata is None:
             raise RuntimeError(f"Could not fetch analysis meta for analysisId {qid}.")
         layer = extract_layer(qdata["analysisName"]) if "PORTFOLIO:" in qdata["analysisName"].upper() \
@@ -1635,34 +1652,29 @@ def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
         bundle["meta_rows"].append(meta_row(qdata))
         log(f"EP + stats pulled for layer {layer}")
 
-        app_id = q.get("appAnalysisId") or qdata.get("appAnalysisId") or ""
-        layer_rds, rds = pull_rds(http, c, qid, app_id, ctx["account_key"], bundle["rds_dbg"])
+        layer_rds, rds = got(f_rds)
         bundle["rds_cols"][f"{layer_rds}_GR"] = rds
         log(f"RDS: {len(rds)} event(s) with GR loss > 0")
 
         if f_locs is not None:
-            n_loc = len(f_locs.result())
+            n_loc = len(got(f_locs))
             for m in said["locs"]:
                 log(m)
             if want_locs:
                 log(f"Looking up {n_loc} location(s)" + (" and their hazards..." if ctx.get("run_hazard", True) else "..."))
         if f_top is not None:
-            lyr, rows = f_top.result()
+            lyr, rows = got(f_top)
             bundle["toploc_blocks"].append((lyr, rows))
             for m in said["top"]:
                 log(m)
             log(f"Top Locations: {len(rows)} row(s)")
         if f_rows is not None:
-            tick = ctx.get("progress")
-            while tick and not f_rows.done():                    # this thread may touch the page, so it reports for the others
-                tick(count.get("done", 0), count.get("total") or n_loc)
-                wait([f_rows], timeout=0.5)
-            rows, mp = f_rows.result()
+            rows, mp = got(f_rows)
             bundle["locations"], bundle["map_rows"] = rows, mp
             for m in said["rows"]:
                 log(m)
             log(f"Locations: {len(rows)} row(s) (hazard lookups {'on' if ctx.get('run_hazard', True) else 'off'})")
-        inforce_got = f_in.result() if f_in is not None else None
+        inforce_got = got(f_in) if f_in is not None else None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
 
@@ -1697,6 +1709,7 @@ def pull_quote_stage(http: Http, c: Creds, ctx: dict, log: Log = _noop) -> dict:
         state["mi_warnings"] = warn
         for w_ in warn:
             log("Marginal impact warning: " + w_)
+        show({"impact": ("act",)})
         base_name = group_base_name(layer, pid, qid)
         state.update(stage="grouping", portfolio_data=pdata)
         state["group"] = {"job_url": "", "group_name": base_name, "polls": 0, "status": "SUBMITTED",

@@ -1,7 +1,13 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.4
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.5
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v22.5
+
+* **Pull results** shows one progress bar for the whole job, with the time taken and a line for each part: quote losses, RDS events, locations (counted),
+  top locations, in-force portfolio, marginal impact and report. While RMS runs the grouping job the bar uses the percentage RMS gives; if it gives
+  none, the figure is estimated from the time taken and says "about". The job's technical details are under **Details**.
 
 ## New in v22.4
 
