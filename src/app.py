@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.2 · 29 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.3 · 29 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -49,8 +49,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v22.2-inforce-months"
-BUILD_LABEL = "v22.2 · 29 Dec 2026"
+BUILD_ID = "v22.3-inforce-book"
+BUILD_LABEL = "v22.3 · 29 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -1581,6 +1581,12 @@ try:
 except Exception:                         # noqa: BLE001
     _Creds = _Http = _test_connections = _resolve_exposure_id = _account_from_edm = _resolve_inforce = _pull_locs = None
 try:
+    import anv_book as _book
+    from anv_book_ui import render_book
+except Exception as _exc:                 # noqa: BLE001
+    _book = render_book = None
+    _LOAD_ERRORS.setdefault("anv_book", f"{type(_exc).__name__}: {_exc}")
+try:
     import anv_store as _anv_store
 except Exception:                         # noqa: BLE001
     _anv_store = None
@@ -2566,12 +2572,50 @@ def _inforce_view() -> None:
         st.rerun()
     reg, def_meta, opts, meta = _inforce_state()
     st.markdown('<div class="pg-title">In-force portfolio</div><div class="pg-sub">The books marginal impact can compare a quote against, one a month. '
-                'They are found in RMS by name; the month is picked in the quote.</div>', unsafe_allow_html=True)
+                'Look at a book here; the month a quote is compared against is picked in the quote.</div>', unsafe_allow_html=True)
     _m = ss.pop("inforce_msg", None)
     if _m:
         {"success": st.success, "warning": st.warning, "error": st.error}.get(_m[0], st.info)(_m[1])
     if ss.get("inforce_err"):
         st.error(ss["inforce_err"])
+    t_book, t_months = st.tabs(["Exposure and results", "Months"])
+    with t_book:
+        _inforce_book(reg, def_meta, opts)
+    with t_months:
+        _inforce_months(reg, def_meta, opts, meta)
+
+
+def _inforce_book(reg, def_meta, opts) -> None:
+    """One month's portfolio on its own: what is in it and what its analysis says. Read when asked for, then kept."""
+    if render_book is None:
+        st.error(f"This part could not load - {_LOAD_ERRORS.get('anv_book') or 'see the logs'}")
+        return
+    c1, c2 = st.columns([3.4, 1.6], vertical_alignment="bottom")
+    k = c1.selectbox("Portfolio", opts, key="inf_book_m", format_func=lambda x: _inforce_label(def_meta if x == "default" else reg["months"][x]))
+    m = def_meta if k == "default" else reg["months"][k]
+    aid = _inforce_effective_id(m)
+    b = _book.held(host, aid)
+    if c2.button("Read again from RMS" if b else "Show exposure and results", key="inf_book_go", type="secondary" if b else "primary", width="stretch",
+                 disabled=not rms_import_api_key):
+        box = st.status("Reading the portfolio...", expanded=False)
+        try:
+            _book.read_book(_Http(verify_ssl), _Creds(host=host, riskdata_key=rms_import_api_key, riskmodeler_key=rms_import_api_key, verify=verify_ssl), aid,
+                            m.get("edm") or "", tick=lambda t: box.update(label=t), fresh=True)
+        except Exception as exc:                                    # noqa: BLE001
+            if type(exc).__name__ in ("RerunException", "StopException"):
+                raise
+            box.update(label="Could not read the portfolio", state="error")
+            st.error(str(exc)[:400])
+        else:
+            st.rerun()
+    if not b:
+        st.caption("Reads every account, policy and location of the portfolio, and the results of its analysis.")
+        return
+    render_book(b, _inforce_when(m.get("as_at", "")) or "Standing default", key="inf_book")
+    st.caption(f"Read from RMS {b['read_at']}.")
+
+
+def _inforce_months(reg, def_meta, opts, meta) -> None:
     found = ss.get("inforce_found") or {}
     months = [reg["months"][k] for k in opts if k != "default"]
     age = _A.inforce_age_days(meta.get("as_at", ""))
@@ -2847,6 +2891,29 @@ def _storage_panel(rows) -> None:
                     st.error("Damaged and could not be re-written: " + ", ".join(dr["vault_bad"]))
 
 
+def _backup_file() -> bytes:
+    """The whole library, and the list of in-force months (which is not part of any account)."""
+    return json.dumps({**json.loads(STORE.export_all()), "inforce_months": ss["inforce_reg"]["months"]}).encode("utf-8")
+
+
+def _restore_file(raw: bytes) -> str:
+    """Merge a backup: the accounts, then the in-force months. A month already on file stays, unless only the backup's was chosen by hand."""
+    added, updated = STORE.import_all(raw)
+    months, reg, n = json.loads(raw.decode("utf-8")).get("inforce_months"), ss["inforce_reg"], 0
+    for k, m in (months if isinstance(months, dict) else {}).items():
+        try:
+            ok = isinstance(m, dict) and m.get("as_at") == k and str(m.get("id", "")).isdigit() and bool(date.fromisoformat(k))
+        except ValueError:
+            ok = False
+        cur = reg["months"].get(k)
+        if ok and (cur is None or (m.get("pinned") and not cur.get("pinned"))):
+            reg["months"][k] = m
+            n += 1
+    if n:
+        _inforce_save(reg)
+    return f"Restored: {added} added, {updated} updated" + (f", {n} in-force month(s)." if n else ".")
+
+
 def _library_view():
     _sync_library()                                      # at most every 30 s; also heals a wiped / different server
     rows = STORE.list()
@@ -2857,9 +2924,9 @@ def _library_view():
         _up0 = st.file_uploader("Restore from a backup file", type=["json"], key="bk_up_empty")
         if _up0 is not None and st.button("Restore this backup", key="bk_go_empty", type="primary"):
             try:
-                _a0, _u0 = STORE.import_all(_up0.getvalue())
+                _said = _restore_file(_up0.getvalue())
                 _sync_library(force=True)
-                st.success(f"Restored: {_a0} added, {_u0} updated.")
+                st.success(_said)
                 st.rerun()
             except Exception as exc:                          # noqa: BLE001
                 st.error(f"Could not restore: {exc}")
@@ -2963,17 +3030,16 @@ def _library_view():
                 st.error(f"Could not restore: {exc}")
         b1, b2 = st.columns(2)
         # the whole library is only read when a backup is asked for (it used to be read on every click on this page)
-        sig = (len(rows), max((r["updated"] or "" for r in rows), default=""))
+        sig = (len(rows), max((r["updated"] or "" for r in rows), default=""), json.dumps(ss["inforce_reg"]["months"], sort_keys=True))
         if b1.button("Prepare a backup", key="bk_prep", width="stretch", disabled=not rows):
-            ss["bk_file"] = {"sig": sig, "data": STORE.export_all(), "name": f"ANV_quote_library_{datetime.now():%Y%m%d_%H%M}.json"}
+            ss["bk_file"] = {"sig": sig, "data": _backup_file(), "name": f"ANV_quote_library_{datetime.now():%Y%m%d_%H%M}.json"}
         if (ss.get("bk_file") or {}).get("sig") == sig:
             b1.download_button("Download the backup", data=ss["bk_file"]["data"], width="stretch", type="primary",
                                file_name=ss["bk_file"]["name"], mime="application/json", key="bk_dl")
         up = b2.file_uploader("Restore from a backup file", type=["json"], key="bk_up", label_visibility="collapsed")
         if up is not None and st.button("Restore this backup", key="bk_go"):
             try:
-                added, updated = STORE.import_all(up.getvalue())
-                st.success(f"Restored: {added} added, {updated} updated.")
+                st.success(_restore_file(up.getvalue()))
             except Exception as exc:                          # noqa: BLE001
                 st.error(f"Could not restore: {exc}")
 

@@ -1,7 +1,15 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.2
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.3
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v22.3
+
+* **In-force portfolio, Exposure and results:** pick a month and see the book itself, after RMS Controller's exposure report: TIV, locations, accounts,
+  premium, AAL, EP curves, county, CRESTA, construction, occupancy, largest accounts and locations, RDS events, and an Excel file. It covers the
+  accounts of the analysed portfolio only. TIV that appears again in another account (layers) is pointed out in the notes. See `src/anv_book.py`.
+* **Backup:** the file from **Prepare a backup** also holds the list of in-force months, and a restore puts back the ones that are missing or were
+  chosen by hand. Older backup files still work.
 
 ## New in v22.2 - in-force portfolio by month
 

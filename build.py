@@ -47,6 +47,8 @@ MODULES = [
     "anv_geomap",
     "rms_results_ui",
     "anv_ui",
+    "anv_book",
+    "anv_book_ui",
 ]
 
 PLACEHOLDER = "_BUNDLED_MODULES = [\n]\n"

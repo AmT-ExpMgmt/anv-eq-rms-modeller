@@ -85,6 +85,7 @@ def answer(m,url,body):
         if f: return 200,[e for e in EDMS if e["exposureName"].lower()==f.split("=",1)[1].lower()],H
         return 200,EDMS if q.get("offset",["0"])[0]=="0" else [],H
     if re.search(r"/portfolios/\d+/accounts",p): return 200,[{"accountId":501,"accountNumber":"PCLOG","accountName":"PCLOG","locationsCount":8,"totalTIV":2.3e8,"createDate":"2026-12-20"}],H
+    if p.endswith("/policies"): return 200,[{"policyId":1,"accountId":501,"policyNumber":"P1","peril":"EQ","blanketPremium":4.5e6}],H
     if p.endswith("/portfolios"):
         if m=="POST": return 201,{"portfolioId":601},H
         return 200,[{"portfolioId":601+k,"portfolioName":"PCLOG" if not k else f"PCLOG L{k+1}","portfolioNumber":"PCLOG","createDate":"2026-12-20"} for k in range(int(os.environ.get("FAKE_PORTS","3")))],H
