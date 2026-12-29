@@ -1,7 +1,16 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.1
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.2
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v22.2 - in-force portfolio by month
+
+* The monthly in-force books are found by name, `EDM-ANV_PacificPoint_Bound_YYYY_MM` (the EDM, or the analysis itself), and the newest earthquake
+  analysis in each is used. Before, the search took these for quotes because of the `EDM-ANV_` prefix and hid them.
+* The date is picked in the quote, before the RMS run and above the results. It is kept with the quote, so an old quote keeps its month.
+  A new quote starts with the newest. After changing the date on finished results, press **Re-run marginal impact**.
+* The In-force page lists the months, lets you pick another analysis when a month has several, and takes a book with another name by ID.
+  To change the name looked for, edit `BOUND_PREFIX` and `_BOUND_RX` in `src/anv_rms.py`.
 
 ## New in v22.1
 

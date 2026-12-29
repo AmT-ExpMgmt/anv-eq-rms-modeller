@@ -11,7 +11,8 @@ dicts that the screens can show in a table.
     list_portfolios(...)           portfolios of an EDM                                 GET  .../exposures/{id}/portfolios
     list_accounts(...)             accounts of a portfolio: locations, TIV, created     GET  .../portfolios/{pid}/accounts
     list_analyses_for_edm(...)     every analysis run on an EDM                         GET  platform/riskdata/v1/analyses
-    search_analyses(...)           recent analyses, for picking the monthly in-force    GET  platform/riskdata/v1/analyses
+    find_bound(...)                the monthly in-force books, EDM-ANV_PacificPoint_Bound_YYYY_MM, and their analyses
+    search_analyses(...)           recent analyses, for an in-force book with another name   GET  platform/riskdata/v1/analyses
     delete_portfolios(...)         empty an EDM (every portfolio and its accounts)      DELETE .../portfolios/{id}?deleteType=
     delete_account(...)            remove an account (and its locations) - async job    DELETE .../exposures/{id}/accounts/{aid}
     wait_account_gone(...)         wait until RMS has finished that delete
@@ -31,6 +32,8 @@ from rms_results import (Creds, Http, gj, gv, gobj, to_num, _as_list, _json, ris
 
 EDM_PAGE = 100
 MAX_EDMS = 6000
+BOUND_PREFIX = "EDM-ANV_PacificPoint_Bound"                       # + _YYYY_MM: the in-force book of that month
+_BOUND_RX = re.compile(r"ANV[_\- ]PacificPoint[_\- ]Bound[_\- ](20\d{2})[_\- ]?(0[1-9]|1[0-2]|[1-9])(?!\d)", re.I)
 _ANV_RX = re.compile(r"(^|[^A-Z])ANV([^A-Z]|$)")
 
 
@@ -157,11 +160,14 @@ def list_accounts(http: Http, c: Creds, exposure_id: str, portfolio_id: str) -> 
 # analyses
 # --------------------------------------------------------------------------------------------------------------------
 def _kind(name: str) -> str:
-    """'Marginal impact group' (made by this app) / 'Quote analysis' (EDM-ANV_... PORTFOLIO: ...) / 'Portfolio analysis'
+    """'Marginal impact group' (made by this app) / 'In-force portfolio' (EDM-ANV_PacificPoint_Bound_YYYY_MM) /
+    'Quote analysis' (any other EDM-ANV_... PORTFOLIO: ...) / 'Portfolio analysis'
     (any other 'PORTFOLIO:' analysis) / 'Other'."""
     up = (name or "").upper()
     if (name or "").startswith("MarginalImpact_"):
         return "Marginal impact group"
+    if bound_month(name):
+        return "In-force portfolio"
     if "PORTFOLIO:" in up:
         return "Quote analysis" if (name or "").startswith("EDM-ANV_") else "Portfolio analysis"
     return "Other"
@@ -227,7 +233,71 @@ def read_edm(http: Http, c: Creds, exposure_id: str, edm_name: str, max_portfoli
     return d
 
 
-def search_analyses(http: Http, c: Creds, text: str = "", days: int = 60, peril: str = "EQ",
+def bound_month(name: str) -> str:
+    """'EDM-ANV_PacificPoint_Bound_2026_11: PORTFOLIO: x' -> '2026-11-30' (that month's last day). '' for any other name."""
+    m = _BOUND_RX.search(str(name or ""))
+    if not m:
+        return ""
+    y, mo = int(m.group(1)), int(m.group(2))
+    return (date(y + mo // 12, mo % 12 + 1, 1) - timedelta(days=1)).isoformat()
+
+
+def _like(get, field: str, name_of) -> list | None:
+    """Rows whose `field` starts with BOUND_PREFIX, asked for with a LIKE filter. None if RMS did not give a clear answer (refused, nothing,
+    or rows that do not match, i.e. the filter was ignored): the caller then reads the plain list."""
+    for wild in ("%", "*"):
+        r = get(f'{field} LIKE "{BOUND_PREFIX}{wild}"')
+        rows = [it for it in _as_list(_json(r.text)) if isinstance(it, dict)] if r.status == 200 else []
+        if rows and all(name_of(it).lower().startswith(BOUND_PREFIX.lower()) for it in rows):
+            return rows
+    return None
+
+
+def find_bound(http: Http, c: Creds) -> dict:
+    """The monthly in-force books. -> {'2026-11-30': {'edm': name, 'analyses': [analysis_row, ...]}}; the first analysis is the one to use:
+    the newest earthquake analysis of the book. A month whose EDM has no such analysis has an empty list.
+    A book is recognised by the name of its EDM, or by the name of the analysis itself."""
+    def edms():
+        got = _like(lambda f: http.get(f"{riskdata_base(c)}/exposures?limit={EDM_PAGE}&filter=" + quote(f, safe=""), c.riskdata_key),
+                    "exposureName", lambda it: edm_row(it)["name"])
+        rows = [edm_row(it) for it in got] if got and len(got) < EDM_PAGE else list_exposures(http, c)
+        return [r["name"] for r in rows if bound_month(r["name"])]
+
+    def named():
+        got = _like(lambda f: _analyses_get(http, c, f, 1000, 0, sort=False), "analysisName", lambda it: analysis_row(it)["name"])
+        return [analysis_row(it) for it in got] if got else \
+            [x for x in search_analyses(http, c, days=120, peril="") if bound_month(x["name"])]
+
+    out: dict = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_named = pool.submit(named)
+        names = sorted(set(edms()))
+        lists = list(pool.map(lambda n: list_analyses_for_edm(http, c, n), names))
+        try:
+            extra = f_named.result()
+        except Exception:                                              # noqa: BLE001
+            if not names:
+                raise
+            extra = []                                                 # the EDMs answered: they are the main route
+    for n, rows in zip(names, lists):
+        d = out.setdefault(bound_month(n), {"edm": n, "analyses": []})
+        d["analyses"] += rows
+    for x in extra:
+        d = out.setdefault(bound_month(x["edm"]) or bound_month(x["name"]), {"edm": x["edm"], "analyses": []})
+        if x["analysis_id"] not in {y["analysis_id"] for y in d["analyses"]}:
+            d["analyses"].append(x)
+    for d in out.values():
+        d["analyses"] = sorted((x for x in d["analyses"] if x["analysis_id"] and x["kind"] != "Marginal impact group" and _is_eq(x)
+                                and "ACCOUNT:" not in x["name"].upper()), key=lambda x: _num_key(x["analysis_id"]), reverse=True)
+    return out
+
+
+def _is_eq(x: dict) -> bool:
+    hay = (x["peril"] + " " + x["name"]).lower()
+    return not x["peril"] or "eq" in hay or "earthquake" in hay
+
+
+def search_analyses(http: Http, c: Creds, text: str = "", days: int = 60, peril: str = "EQ",      # "EQ" or "" (any)
                     hide_quotes: bool = True, max_pages: int = 3) -> list:
     """Recent analyses for picking the monthly in-force portfolio.  Server side: created in the last `days` days.
     Client side: name contains `text`, peril, and (optionally) hiding this app's quote analyses and marginal-impact
@@ -258,10 +328,8 @@ def search_analyses(http: Http, c: Creds, text: str = "", days: int = 60, peril:
             continue
         if t and t not in x["name"].lower() and t not in x["edm"].lower() and t != x["analysis_id"] and t != x["app_id"]:
             continue
-        if peril and x["peril"]:
-            hay, pk = (x["peril"] + " " + x["name"]).lower(), peril.lower()
-            if pk not in hay and not (pk == "eq" and "earthquake" in hay):
-                continue
+        if peril and not _is_eq(x):
+            continue
         if hide_quotes and x["kind"] in ("Marginal impact group", "Quote analysis"):
             continue
         out.append(x)

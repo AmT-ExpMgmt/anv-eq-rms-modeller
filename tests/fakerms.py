@@ -18,9 +18,15 @@ def ep(scale): return [round(scale*x) for x in (1,.86,.55,.43,.33,.305,.23,.15,.
 SC={"2900001":38e6,"2667825":910e6,"2999999":936e6}
 NAME={"2900001":"EDM-ANV_PCLOG_Y26: PORTFOLIO: PCLOG","2667825":"EQShake_SL_AmTrustDIC","2999999":"MarginalImpact_x"}
 EDMS=[{"exposureId":70000-i,"exposureName":n,"createDate":f"2026-12-{20-i%19:02d}T10:00:00Z","owner":"mock"} for i,n in enumerate(["EDM-ANV_PCLOG_Y26","EDM-ANV_HARBOR_Y26","EDM-ANV_SUNSET_Y26","EDM-ANV_MESA_Y26","EDM_OTHER_1","EDM_OTHER_2"])]
+LIKE=[True]                                                        # False: this RMS refuses LIKE filters
+BOUND={"2700010":("2026_10","EDM-ANV_PacificPoint_Bound_2026_10: PORTFOLIO: BOUND","Earthquake"),"2700011":("2026_11","EDM-ANV_PacificPoint_Bound_2026_11: PORTFOLIO: BOUND","Earthquake"),
+       "2700012":("2026_11","EQ SH+SL rerun","Earthquake"),"2700013":("2026_11","EDM-ANV_PacificPoint_Bound_2026_11: PORTFOLIO: BOUND","Flood")}
+BP="EDM-ANV_PacificPoint_Bound"
+for a,(m_,n_,_p) in BOUND.items(): NAME[a]=n_; SC[a]=9e8+int(a)%100*1e6
+EDMS+=[{"exposureId":69000+i,"exposureName":f"{BP}_{m_}","createDate":"2026-12-01T10:00:00Z","owner":"mock"} for i,m_ in enumerate(("2026_10","2026_11","2026_12"))]
 STATE={"imp":0,"geo":0,"an":0}
 def meta(a):
-    a=str(a); return {"analysisId":a,"appAnalysisId":str(int(a)%100000),"analysisName":NAME.get(a,"x"),"peril":"Earthquake","perilCode":"EQ","currency":{"currencyCode":"USD","currencyVintage":"RL24","asOfDate":"2024-04-03"},"exposureResourceType":8017,"exposureResourceId":601,"exposureName":"EDM-ANV_PCLOG_Y26","createDate":"2026-12-20","username":"mock","engineVersion":"RL23","region":"North America"}
+    a=str(a); return {"analysisId":a,"appAnalysisId":str(int(a)%100000),"analysisName":NAME.get(a,"x"),"peril":"Earthquake","perilCode":"EQ","currency":{"currencyCode":"USD","currencyVintage":"RL24","asOfDate":"2024-04-03"},"exposureResourceType":8017,"exposureResourceId":601,"exposureName":"EDM-ANV_PCLOG_Y26","createDate":"2026-12-20",**({"exposureName":f"{BP}_{BOUND[a][0]}","peril":BOUND[a][2],"perilCode":"EQ" if BOUND[a][2]=="Earthquake" else "FL"} if a in BOUND else {}),"username":"mock","engineVersion":"RL23","region":"North America"}
 def answer(m,url,body):
     u=urlsplit(url); p=u.path; q=parse_qs(u.query); b={}
     try: b=json.loads(body or "{}")
@@ -68,12 +74,14 @@ def answer(m,url,body):
     if p.endswith("/analyses"):
         f=unquote(q.get("filter",[""])[0])
         if "analysisName=" in f and "MarginalImpact" in f: return 200,[],H
-        rows=[meta(a) for a in ("2900001","2667825")]
+        rows=[meta(a) for a in ("2900001","2667825",*BOUND)]
+        if " LIKE " in f: return (200,[r for r in rows if r["analysisName"].startswith(BP)],H) if LIKE[0] else (400,{"message":"bad filter"},H)
         if "analysisName=" in f: rows=[r for r in rows if r["analysisName"] in f]
-        if "exposureName=" in f: rows=rows[:1]
+        if "exposureName=" in f: rows=[r for r in rows if r["exposureName"]==f.split('"')[1]][:1 if "Bound" not in f else None]
         return 200,rows,H
     if re.search(r"/exposures$",p):
         f=q.get("filter",[""])[0]
+        if " LIKE " in unquote(f): return (200,[e for e in EDMS if e["exposureName"].startswith(BP)],H) if LIKE[0] else (400,{"message":"bad filter"},H)
         if f: return 200,[e for e in EDMS if e["exposureName"].lower()==f.split("=",1)[1].lower()],H
         return 200,EDMS if q.get("offset",["0"])[0]=="0" else [],H
     if re.search(r"/portfolios/\d+/accounts",p): return 200,[{"accountId":501,"accountNumber":"PCLOG","accountName":"PCLOG","locationsCount":8,"totalTIV":2.3e8,"createDate":"2026-12-20"}],H

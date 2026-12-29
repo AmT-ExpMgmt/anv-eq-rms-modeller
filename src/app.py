@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.1 · 29 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.2 · 29 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -49,8 +49,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v22.1-modifiers"
-BUILD_LABEL = "v22.1 · 29 Dec 2026"
+BUILD_ID = "v22.2-inforce-months"
+BUILD_LABEL = "v22.2 · 29 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -1729,12 +1729,14 @@ def _save_badge() -> str:
 
 
 # --------------------------------------------------------------------------
-# In-force portfolio registry: one entry per month ("as at" date), so the monthly in-force analysis is picked from a
-# list instead of retyped. Saved in the shared run folder (so everyone sees it) and mirrored on this server.
+# In-force portfolio registry: one entry per month (key = the month's last day). The app fills it by itself from the books named
+# EDM-ANV_PacificPoint_Bound_YYYY_MM in RMS; an entry chosen by a person ("pinned") is never overwritten. The month is picked with each
+# quote (draft["inforce_month"]). Saved in the shared run folder (so everyone sees it) and mirrored on this server.
 # The short app ID (e.g. 65418) and the long analysis ID (e.g. 2667825) are interchangeable; once both are known
 # the LONG one is what the pipeline uses, so no search is ever needed.
 # --------------------------------------------------------------------------
 INFORCE_FILE = "inforce_registry.json"
+INFORCE_RECHECK = timedelta(hours=2)                             # how long a look for new months lasts
 
 
 def _inforce_paths(write: bool = False) -> list:
@@ -1754,7 +1756,7 @@ def _inforce_paths(write: bool = False) -> list:
 
 def _inforce_load() -> dict:
     """Newest copy wins (every copy is written together)."""
-    best = {"months": {}, "updated": ""}
+    best = {"months": {}, "updated": "", "checked": ""}
     for p in _inforce_paths():
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
@@ -1763,7 +1765,7 @@ def _inforce_load() -> dict:
         if not isinstance(d, dict) or not isinstance(d.get("months"), dict):
             continue
         if str(d.get("updated", "")) >= best["updated"]:
-            best = {"months": d["months"], "updated": str(d.get("updated", ""))}
+            best = {"months": d["months"], "updated": str(d.get("updated", "")), "checked": str(d.get("checked", ""))}
     best["months"] = {k: m for k, m in best["months"].items()
                       if isinstance(m, dict) and str(m.get("id", "")).isdigit() and m.get("as_at") == k}
     return best
@@ -1772,7 +1774,7 @@ def _inforce_load() -> dict:
 def _inforce_save(reg: dict) -> int:
     """Write the registry everywhere it can go. Returns how many copies were written."""
     reg["updated"] = datetime.now().isoformat(timespec="seconds")
-    blob = json.dumps({"months": reg["months"], "updated": reg["updated"]}, indent=2)
+    blob = json.dumps({"months": reg["months"], "updated": reg["updated"], "checked": reg.get("checked", "")}, indent=2)
     wrote = 0
     for p in _inforce_paths(write=True):
         try:
@@ -1813,15 +1815,24 @@ def _fmt_asat(iso: str) -> str:
         return iso or ""
 
 
+def _inforce_when(iso: str) -> str:
+    """'2026-11-30' -> 'November 2026'; a date that is not a month's last day is written in full."""
+    try:
+        d = date.fromisoformat(iso)
+    except Exception:                                           # noqa: BLE001
+        return iso or ""
+    return d.strftime("%B %Y") if (d + timedelta(days=1)).day == 1 else d.strftime("%d/%m/%Y")
+
+
 def _inforce_label(meta: dict) -> str:
     ident = meta.get("analysis_id") or meta.get("app_id") or meta.get("id") or ""
     if meta.get("default"):
-        return f"Default  -  {ident}"
-    return f"As at {_fmt_asat(meta.get('as_at', ''))}  -  {ident}"
+        return f"Standing default  -  {meta.get('name') or 'analysis'} ({ident})"
+    return f"{_inforce_when(meta.get('as_at', ''))}  -  {meta.get('edm') or meta.get('name') or 'analysis'} ({ident})"
 
 
 def _inforce_describe(meta: dict) -> str:
-    bits = [f"as at {_fmt_asat(meta['as_at'])}" if meta.get("as_at") else "default"]
+    bits = [_inforce_when(meta["as_at"]) if meta.get("as_at") else "standing default"]
     if meta.get("app_id"):
         bits.append(f"app ID {meta['app_id']}")
     if meta.get("analysis_id"):
@@ -1834,17 +1845,92 @@ def _inforce_describe(meta: dict) -> str:
 
 
 def _inforce_state():
-    """Which entry is selected. Runs BEFORE the picker widget is drawn, so every part of the page agrees."""
+    """The months on file and the one in use: inside a quote, the month picked for it (or the one its saved results used); otherwise,
+    and for a new quote, the newest."""
     reg = ss["inforce_reg"]
     def_meta = _inforce_default_meta(_secret("INFORCE_ANALYSIS_ID") or DEFAULT_INFORCE_ANALYSIS_ID)
-    opts = [m["as_at"] for m in sorted(reg["months"].values(), key=lambda m: m["as_at"], reverse=True)] + ["default"]
-    if "inforce_pick_req" in ss:                              # set by 'Check and save' / 'Remove'
-        ss["inforce_pick"] = ss.pop("inforce_pick_req")
-    if ss.get("inforce_pick") not in opts:                    # first visit, or the widget was not drawn last run
-        ss["inforce_pick"] = ss.get("inforce_sel") if ss.get("inforce_sel") in opts else opts[0]
-    ss["inforce_sel"] = ss["inforce_pick"]
-    meta = def_meta if ss["inforce_pick"] == "default" else reg["months"][ss["inforce_pick"]]
-    return reg, def_meta, opts, meta
+    opts = sorted(reg["months"], reverse=True) + ["default"]
+    pick = opts[0]
+    if ss.get("view") == "workspace":
+        d, used = ss["draft"], (ss.get("res_state") or {}).get("inforce") or {}
+        if d.get("inforce_month") not in opts:
+            was = "default" if used.get("default") else used.get("as_at")
+            d["inforce_month"] = was if was in opts else ""     # "" = not picked: follows the newest
+        pick = d["inforce_month"] or pick
+    return reg, def_meta, opts, (def_meta if pick == "default" else reg["months"][pick])
+
+
+def _inforce_find(force: bool = False) -> bool:
+    """Look in RMS for the books named EDM-ANV_PacificPoint_Bound_YYYY_MM and put them on file. Does nothing if that was done in the
+    last two hours, unless forced. -> True if the list changed."""
+    now = datetime.now()
+
+    def recent(t):
+        try:
+            return timedelta(0) <= now - datetime.fromisoformat(t) < INFORCE_RECHECK
+        except (TypeError, ValueError):
+            return False
+    if not rms_import_api_key or _Creds is None:
+        if force:
+            ss["inforce_err"] = "The Risk Data key is not set - add it on the Settings page."
+        return False
+    if not force and (recent(ss["inforce_reg"].get("checked")) or recent(ss.get("inforce_tried"))):
+        return False
+    ss["inforce_tried"] = now.isoformat(timespec="seconds")
+    ss.pop("inforce_err", None)
+    try:
+        with _seismic_spinner("Looking for the in-force portfolios in RMS..."):
+            found = _A.find_bound(_Http(verify_ssl), _Creds(host=host, riskdata_key=rms_import_api_key,
+                                                             riskmodeler_key=rms_import_api_key, verify=verify_ssl))
+    except Exception as exc:                                    # noqa: BLE001
+        ss["inforce_err"] = f"Could not look for the in-force portfolios in RMS: {str(exc)[:300]}"
+        return False
+    ss["inforce_found"] = found
+    reg = _inforce_load()                                       # someone else may have added a month
+    if str(reg["updated"]) < str(ss["inforce_reg"].get("updated", "")):
+        reg = ss["inforce_reg"]                                 # the disk could not be written: this session knows more
+    before = json.dumps(ss["inforce_reg"]["months"], sort_keys=True)
+    for as_at, d in found.items():
+        if d["analyses"] and not (reg["months"].get(as_at) or {}).get("pinned"):
+            reg["months"][as_at] = _inforce_entry(as_at, d["edm"], d["analyses"][0])
+    reg["checked"] = now.isoformat(timespec="seconds")
+    ss["inforce_reg"] = reg
+    _inforce_save(reg)
+    return json.dumps(reg["months"], sort_keys=True) != before
+
+
+def _inforce_entry(as_at: str, edm: str, a: dict, pinned: bool = False) -> dict:
+    return {"as_at": as_at, "id": a["analysis_id"], "app_id": a["app_id"], "analysis_id": a["analysis_id"], "name": a["name"],
+            "edm": edm, "created": a["created"], "checked": True, "pinned": pinned}
+
+
+def _inforce_picker(where: str) -> None:
+    """The in-force portfolio marginal impact uses for this quote, by date. Finds new months first."""
+    busy = any((ss[k] or {}).get("stage") == "grouping" for k in list(ss.keys()) if str(k).startswith("res_state"))
+    if not busy and _inforce_find():
+        st.rerun()                                              # everything on the page then agrees on the month
+    reg, def_meta, opts, meta = _inforce_state()
+    key = f"mi_month_{where}_{ss['nonce']}"
+    ss[key] = "default" if meta.get("default") else meta["as_at"]
+
+    def picked():
+        ss["draft"]["inforce_month"] = ss[key]
+        ss["inforce_picked"] = True
+    c1, c2, c3 = st.columns([3.4, 1.3, 2.3], vertical_alignment="bottom")
+    c1.selectbox("Marginal impact against the in-force portfolio of", opts, key=key, on_change=picked, disabled=busy,
+                 format_func=lambda k: _inforce_label(def_meta if k == "default" else reg["months"][k]),
+                 help="The monthly books in RMS named EDM-ANV_PacificPoint_Bound_YYYY_MM, newest first. The choice is kept with the quote.")
+    if c2.button("Check for new", key=f"mi_find_{where}", width="stretch", disabled=busy, help="Look in RMS again for a new month or a re-run analysis."):
+        _inforce_find(force=True)
+        st.rerun()
+    if ss.pop("inforce_picked", False):
+        _save()
+    if ss.get("inforce_err"):
+        st.warning(ss["inforce_err"])
+    if opts == ["default"]:
+        st.warning("No in-force portfolio named EDM-ANV_PacificPoint_Bound_YYYY_MM is on file, so the standing default would be used.")
+    elif meta.get("default") or meta["as_at"] != opts[0]:
+        c3.caption(f"A newer one is available: {_inforce_when(opts[0])}.")
 
 
 def _inforce_check(host: str, risk_key: str, verify: bool, raw_id: str):
@@ -1866,7 +1952,7 @@ def _inforce_add(reg: dict, host: str, risk_key: str, verify: bool, as_at: date,
     long_ = len(raw_id) >= 7
     entry = {"as_at": as_at.isoformat(), "id": raw_id, "app_id": "" if long_ else raw_id,
              "analysis_id": raw_id if long_ else "", "name": "", "checked": False,
-             "saved": datetime.now().isoformat(timespec="seconds")}
+             "pinned": True, "saved": datetime.now().isoformat(timespec="seconds")}
     note = ""
     if skip_check:
         note = "Saved without checking."
@@ -1897,7 +1983,7 @@ def _inforce_add(reg: dict, host: str, risk_key: str, verify: bool, as_at: date,
     if clash:
         level = "warning"
         msg += ("Note: this is the same analysis as " +
-                ", ".join("the default" if m.get("default") else _fmt_asat(m["as_at"]) for m in clash) +
+                ", ".join("the default" if m.get("default") else _inforce_when(m["as_at"]) for m in clash) +
                 " - if this month has a new in-force portfolio, enter its new ID.")
     return level, msg, entry["as_at"]
 
@@ -2292,7 +2378,7 @@ cfg = ss["cfg"]
 for _k, _v in CFG_DEFAULTS.items():
     cfg.setdefault(_k, _v)
 
-_reg, _def_meta, _opts, INFORCE = _inforce_state()               # chosen on the In-force portfolio page
+_reg, _def_meta, _opts, INFORCE = _inforce_state()               # the month picked for this quote, else the newest
 inforce_analysis_id = _inforce_effective_id(INFORCE)               # the long ID whenever it is known: no search needed
 
 
@@ -2336,12 +2422,12 @@ def _header() -> None:
     def lamp(state, name, value, tip=""):
         return f'<span title="{_h.escape(tip)}"><i class="lamp {state}"></i>{name} <b>{_h.escape(value)}</b></span>'
     age = _A.inforce_age_days(INFORCE.get("as_at", ""))
-    when = _fmt_asat(INFORCE["as_at"]) if INFORCE.get("as_at") else "default"
+    when = _inforce_when(INFORCE["as_at"]) if INFORCE.get("as_at") else "default"
     what = f"Marginal impact compares against {_inforce_describe(INFORCE)}."
     if age is not None and age > 45:
         infl, what = "bad", what + f" It is {age} days old: is there a newer month?"
     elif INFORCE.get("default"):
-        infl, what = "off", what + " Choose this month's portfolio on the In-force page."
+        infl, what = "off", what + " Pick a month in the quote, or see the In-force page."
     else:
         infl = "on"
     missing = _missing_keys()
@@ -2475,106 +2561,94 @@ def _settings_view() -> None:
 # IN-FORCE PORTFOLIO VIEW  -  the one place the monthly portfolio is chosen
 # ==========================================================================
 def _inforce_view() -> None:
+    # what each month holds is only known after a look in this session, even if somebody else has just updated the list
+    if _inforce_find(force=bool(rms_import_api_key) and "inforce_found" not in ss and "inforce_tried" not in ss):
+        st.rerun()
     reg, def_meta, opts, meta = _inforce_state()
-    st.markdown('<div class="pg-title">In-force portfolio</div><div class="pg-sub">The book that marginal impact compares every quote '
-                'against. It changes each month, so pick the right one here.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pg-title">In-force portfolio</div><div class="pg-sub">The books marginal impact can compare a quote against, one a month. '
+                'They are found in RMS by name; the month is picked in the quote.</div>', unsafe_allow_html=True)
     _m = ss.pop("inforce_msg", None)
     if _m:
         {"success": st.success, "warning": st.warning, "error": st.error}.get(_m[0], st.info)(_m[1])
-
-    st.selectbox(
-        "Compare quotes against the in-force portfolio as at", opts, key="inforce_pick",
-        format_func=lambda k: _inforce_label(def_meta if k == "default" else reg["months"][k]),
-        help="'Default' is the standing ID (INFORCE_ANALYSIS_ID, or the built-in one).")
-    reg, def_meta, opts, meta = _inforce_state()
-    ident = meta.get("analysis_id") or meta.get("app_id") or meta.get("id") or "-"
+    if ss.get("inforce_err"):
+        st.error(ss["inforce_err"])
+    found = ss.get("inforce_found") or {}
+    months = [reg["months"][k] for k in opts if k != "default"]
     age = _A.inforce_age_days(meta.get("as_at", ""))
-    if _kpis:
-        st.markdown(_kpis([
-            ("In use now", _h.escape(meta.get("name") or f"Analysis {ident}"), _inforce_describe(meta), NAVY),
-            ("Analysis ID", _h.escape(str(ident)), (f"app ID {meta['app_id']}" if meta.get("app_id") else "long RMS analysis ID"), NAVY),
-            ("As at", _fmt_asat(meta["as_at"]) if meta.get("as_at") else "not set",
-             (f"{age} days ago" if age is not None else "choose a month below"),
-             "#B23A48" if (age is not None and age > 45) else GOLD)]), unsafe_allow_html=True)
-    if age is not None and age > 45:
-        st.warning(f"This portfolio is as at {_fmt_asat(meta['as_at'])}, {age} days ago. If this month's in-force analysis has been "
-                   "run, add it below.")
-    elif meta.get("default"):
-        st.info("No month is chosen, so the default is used. Add this month's portfolio below.")
+    if months:
+        st.markdown(f"New quotes start with **{_inforce_when(meta['as_at'])}**.")
+        if age is not None and age > 45:
+            st.warning(f"The newest portfolio is {_inforce_when(meta['as_at'])}. Has the next month been run in RMS?")
+        mdf = pd.DataFrame([{"Month": _inforce_when(m["as_at"]), "EDM": m.get("edm") or "", "Analysis": m.get("name") or "",
+                             "Analysis ID": m.get("analysis_id") or m.get("id"), "App ID": m.get("app_id") or "", "Run on": m.get("created") or "",
+                             "Chosen": "by hand" if m.get("pinned") else "by name" if m.get("edm") else "earlier version"} for m in months])
+        st.dataframe(mdf, hide_index=True, width="stretch", height=int(min(38 + 35 * len(mdf), 460)))
+    else:
+        st.info(f"No portfolio is on file yet. Marginal impact would use the standing default: {_inforce_describe(def_meta)}.")
+    c1, c2 = st.columns([1.4, 5], vertical_alignment="center")
+    if c1.button("Check RMS now", key="inf_find", type="primary", width="stretch"):
+        _inforce_find(force=True)
+        st.rerun()
+    c2.caption(f"Looks for EDMs or analyses named EDM-ANV_PacificPoint_Bound_YYYY_MM and takes the newest earthquake analysis. Last checked: "
+               f"{_uk(reg.get('checked', '')) or 'never'}. It also looks by itself every two hours.")
+    waiting = [d["edm"] or _inforce_when(k) for k, d in sorted(found.items(), reverse=True) if not d["analyses"]]
+    if waiting:
+        st.warning("No earthquake analysis yet in: " + ", ".join(waiting) + ".")
 
-    _sec("Add this month's portfolio")
-    st.caption("Find the earthquake analysis of the whole book, select it, and give its month-end.")
-    f1, f2, f3, f4 = st.columns([3, 1.3, 1.5, 1.4])
-    txt = f1.text_input("Name contains", key="inf_s_txt", placeholder=f"e.g. {(meta.get('name') or 'EQShake')[:14]}  - or an analysis ID")
-    days = f2.number_input("Created in the last (days)", min_value=5, max_value=730, value=60, step=5, key="inf_s_days")
-    eq_only = f3.checkbox("Earthquake only", value=True, key="inf_s_eq")
-    f4.markdown('<div style="height:1.7rem"></div>', unsafe_allow_html=True)
-    if f4.button("Search RMS", key="inf_s_go", type="primary", width="stretch"):
-        if not rms_import_api_key:
-            st.error("The Risk Data key is not set - add it on the Settings page.")
-        else:
-            with _seismic_spinner("Searching RMS..."):
-                try:
+    several = [k for k in sorted(found, reverse=True) if len(found[k]["analyses"]) > 1]
+    if several:
+        _sec("More than one analysis in a month")
+        st.caption("The newest is used unless you pick another here.")
+        g1, g2, g3 = st.columns([1.4, 4, 1.2], vertical_alignment="bottom")
+        k = g1.selectbox("Month", several, format_func=_inforce_when, key="inf_multi_m")
+        rows = {a["analysis_id"]: a for a in found[k]["analyses"]}
+        now_ = (reg["months"].get(k) or {}).get("analysis_id")
+        aid = g2.selectbox("Analysis", list(rows), index=list(rows).index(now_) if now_ in rows else 0, key=f"inf_multi_a_{k}",
+                           format_func=lambda i: f"{i}  -  {rows[i]['name']}  -  {rows[i]['peril']}  -  {rows[i]['created']}")
+        if g3.button("Use this one", key="inf_multi_go", width="stretch", disabled=aid == now_):
+            reg["months"][k] = _inforce_entry(k, found[k]["edm"], rows[aid], pinned=True)
+            _inforce_save(reg)
+            ss["inforce_msg"] = ("success", f"{_inforce_when(k)} now uses {rows[aid]['name']} ({aid}).")
+            st.rerun()
+
+    with st.expander("A portfolio with another name"):
+        st.caption("Search for it, or type its analysis ID. It is kept for the month you give and is not replaced by the check above.")
+        f1, f2, f3 = st.columns([3, 1.3, 1.2], vertical_alignment="bottom")
+        txt = f1.text_input("Name contains", key="inf_s_txt")
+        days = f2.number_input("Created in the last (days)", min_value=5, max_value=730, value=60, step=5, key="inf_s_days")
+        if f3.button("Search RMS", key="inf_s_go", width="stretch"):
+            ss.pop("inf_s_err", None)
+            try:
+                with _seismic_spinner("Searching RMS..."):
                     ss["inf_cands"] = _A.search_analyses(_Http(verify_ssl), _Creds(
-                        host=host, riskdata_key=rms_import_api_key, riskmodeler_key=rms_import_api_key, verify=verify_ssl),
-                        text=txt, days=int(days), peril="EQ" if eq_only else "", hide_quotes=True)
-                    ss.pop("inf_s_err", None)
-                except Exception as exc:                                    # noqa: BLE001
-                    ss["inf_cands"] = []
-                    ss["inf_s_err"] = str(exc)
-    if ss.get("inf_s_err"):
-        st.error(ss["inf_s_err"])
-    cands = ss.get("inf_cands")
-    if cands is not None and not ss.get("inf_s_err"):
-        if not cands:
-            st.info("Nothing found. Widen the number of days, clear the name filter, or untick 'Earthquake only'. "
-                    "Quote analyses and marginal-impact groups are hidden on purpose.")
-        else:
-            st.caption(f"{len(cands)} analysis(es), newest first. Select the one that is the whole in-force book.")
-            cdf = pd.DataFrame([{"Analysis ID": c["analysis_id"], "App ID": c["app_id"], "Name": c["name"], "Created": c["created"],
-                                 "Peril": c["peril"], "EDM / portfolio": c["edm"], "By": c["user"]} for c in cands[:300]])
-            ev = st.dataframe(cdf, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                              key="inf_s_tbl", height=int(min(38 + 35 * len(cdf), 300)))
-            sel = list(getattr(getattr(ev, "selection", None), "rows", []) or [])
-            if sel:
-                pick = cands[sel[0]]
-                g1, g2, g3 = st.columns([1.6, 2.4, 1.4])
-                asat = g1.date_input("Portfolio as at", value=_A.month_end(), format="DD/MM/YYYY", key="inf_new_date",
-                                     help="The month-end the portfolio represents (defaults to last month-end).")
-                g2.markdown(f"<div style='padding-top:1.9rem'>Use <b>{_h.escape(pick['name'])}</b> "
-                            f"(analysis {pick['analysis_id']}) for <b>{asat:%d/%m/%Y}</b></div>", unsafe_allow_html=True)
-                g3.markdown('<div style="height:1.7rem"></div>', unsafe_allow_html=True)
-                if g3.button("Save and use it", key="inf_use", type="primary", width="stretch"):
-                    lvl, msg, key_ = _inforce_add(reg, host, rms_import_api_key, True, asat, pick["analysis_id"], False)
-                    ss["inforce_msg"] = (lvl, msg)
-                    if key_:
-                        ss["inforce_pick_req"] = key_
-                    st.rerun()
-    with st.expander("I already know the analysis ID"):
-        e1, e2, e3 = st.columns([1.6, 2, 1.4])
-        asat2 = e1.date_input("Portfolio as at", value=_A.month_end(), format="DD/MM/YYYY", key="inf_man_date")
+                        host=host, riskdata_key=rms_import_api_key, riskmodeler_key=rms_import_api_key, verify=verify_ssl), text=txt, days=int(days))
+            except Exception as exc:                                    # noqa: BLE001
+                ss["inf_cands"], ss["inf_s_err"] = None, str(exc)
+        if ss.get("inf_s_err"):
+            st.error(ss["inf_s_err"])
+        elif ss.get("inf_cands") is not None:
+            st.dataframe(pd.DataFrame([{"Analysis ID": c["analysis_id"], "App ID": c["app_id"], "Name": c["name"], "Created": c["created"],
+                                        "EDM": c["edm"]} for c in ss["inf_cands"][:300]]) if ss["inf_cands"] else pd.DataFrame({"Name": ["Nothing found"]}),
+                         hide_index=True, width="stretch", height=220)
+        e1, e2, e3, e4 = st.columns([1.5, 2, 1.8, 1.2], vertical_alignment="bottom")
+        asat2 = e1.date_input("As at (month end)", value=_A.month_end(), format="DD/MM/YYYY", key="inf_man_date")
         newid = e2.text_input("Analysis ID", key="inf_new_id", placeholder="2667825 (long) or 65418 (app ID)")
         skip = e3.checkbox("Save without checking in RMS", key="inf_new_skip")
-        if st.button("Check and save", key="inf_new_btn", type="primary"):
-            lvl, msg, key_ = _inforce_add(reg, host, rms_import_api_key, True, asat2, newid, skip)
+        if e4.button("Save", key="inf_new_btn", width="stretch"):
+            lvl, msg, _k = _inforce_add(reg, host, rms_import_api_key, verify_ssl, asat2, newid, skip)
             ss["inforce_msg"] = (lvl, msg)
-            if key_:
-                ss["inforce_pick_req"] = key_
             st.rerun()
-
-    if reg["months"]:
-        _sec("Months on file")
-        mdf = pd.DataFrame([{"As at": _fmt_asat(m["as_at"]), "Analysis ID": m.get("analysis_id") or m.get("id"),
-                             "App ID": m.get("app_id") or "", "Name": m.get("name") or "",
-                             "Checked in RMS": "yes" if m.get("checked") else "no"}
-                            for m in sorted(reg["months"].values(), key=lambda m: m["as_at"], reverse=True)])
-        st.dataframe(mdf, hide_index=True, width="stretch", height=int(min(38 + 35 * len(mdf), 260)))
-        if ss.get("inforce_pick") != "default" and st.button("Remove the selected month", key="inf_del"):
-            reg["months"].pop(ss.get("inforce_pick"), None)
-            _inforce_save(reg)
-            ss["inforce_msg"] = ("info", f"Removed {_fmt_asat(ss.get('inforce_pick'))}.")
-            ss["inforce_pick_req"] = "default"
-            st.rerun()
+    mine = [m["as_at"] for m in months if m.get("pinned") or not m.get("edm")]
+    if mine:
+        with st.expander("Remove a month chosen by hand"):
+            d1, d2 = st.columns([3, 1.2], vertical_alignment="bottom")
+            k = d1.selectbox("Month", mine, format_func=lambda x: _inforce_label(reg["months"][x]), key="inf_del_m")
+            if d2.button("Remove", key="inf_del", width="stretch"):
+                reg["months"].pop(k, None)
+                _inforce_save(reg)
+                _inforce_find(force=True)                       # the book found by name takes its place, if there is one
+                ss["inforce_msg"] = ("info", f"Removed the entry for {_inforce_when(k)}.")
+                st.rerun()
     st.caption("The list is saved in the shared results folder, so everyone using the app sees the same months.")
 
 
@@ -4416,6 +4490,7 @@ def _step_run():
         if failed:
             st.warning(f"{len(failed)} location(s) have no coordinates. RMS can geocode them during the analysis.")
             allow = st.checkbox("Import anyway and let RMS geocode them", value=False, key="allow_ungeo")
+        _inforce_picker("run")
         defs = _layer_defs(ss["draft"])
         if len(defs) > 1:
             st.markdown("**Layers:** " + " · ".join(f"{d['name']} ({'imported' if d['master'] else 'copied in RMS'})" for d in defs)
@@ -5204,7 +5279,7 @@ def _inforce_notice(state, ns: str = "", foot=None) -> None:
     for w_ in (state or {}).get("mi_warnings") or []:
         st.warning(w_)
     if state and state.get("mi_error"):
-        st.warning("**No marginal impact:** " + str(state["mi_error"]) + " The rest was pulled and saved. Choose the in-force portfolio, then "
+        st.warning("**No marginal impact:** " + str(state["mi_error"]) + " The rest was pulled and saved. Check the in-force portfolio above, then "
                    "**Refresh from RMS** below.")
     if not (state and state.get("stage") == "done"):
         return
@@ -5217,9 +5292,20 @@ def _inforce_notice(state, ns: str = "", foot=None) -> None:
     if not ids:
         return                                                  # Marginal Impact was not run for this account
     mismatch = not (ids & _inforce_ids(INFORCE))
+    now_ = _inforce_when(INFORCE.get("as_at", "")) or "the standing default"
+
+    def rerun_button():
+        if st.button(f"Re-run marginal impact against {now_}", key=f"mi_rerun{ns}", type="primary" if mismatch else "secondary",
+                     help="Creates a new grouping job in RMS for this quote + the selected in-force portfolio."):
+            ss.pop("res_state" + ns, None)
+            ss["auto_pull_layers"] = set(ss.get("auto_pull_layers") or set()) | {int(ns[2:]) if ns else 0}
+            ss["res_force_once" + ns] = True
+            st.rerun()
     if mismatch:
-        what = _inforce_describe(used) if used else "analysis " + ", ".join(sorted(ids))
-        st.warning(f"**Different in-force portfolio:** these results compare against {what}, not the one chosen now.")
+        was = (_inforce_when(used["as_at"]) if used.get("as_at") else "the standing default" if used.get("default") else "another portfolio") \
+            + f" (analysis {', '.join(sorted(ids, key=len)[-1:])})"
+        st.warning(f"**Different in-force portfolio:** the results below still compare against {was}, not {now_} (analysis {_inforce_effective_id(INFORCE)}).")
+        rerun_button()
     with (foot or st.container()), st.expander("Marginal impact details"):
         mi = (state.get("bundle") or {}).get("mi") or {}
         im = state.get("inforce_meta") or {}
@@ -5227,13 +5313,8 @@ def _inforce_notice(state, ns: str = "", foot=None) -> None:
                     f"- In-force analysis: **{mi.get('portfolio_id') or '-'}**" + (f" ({im['name']})" if im.get("name") else "") + "\n"
                     f"- Grouped analysis (quote + in-force): **{mi.get('group_id') or '-'}**\n"
                     f"- Pulled: {state.get('pulled_at') or state.get('from_library') or '-'}")
-        if st.button("Re-run marginal impact against the in-force portfolio chosen now", key=f"mi_rerun{ns}",
-                     type="primary" if mismatch else "secondary",
-                     help="Creates a new grouping job in RMS for this quote + the selected in-force portfolio."):
-            ss.pop("res_state" + ns, None)
-            ss["auto_pull_layers"] = set(ss.get("auto_pull_layers") or set()) | {int(ns[2:]) if ns else 0}
-            ss["res_force_once" + ns] = True
-            st.rerun()
+        if not mismatch:
+            rerun_button()
 
 
 # ---- Step 4: results ----------------------------------------------------------------
@@ -5328,7 +5409,7 @@ def _layer_results(i: int, ld: dict, defs: list, notes: str) -> None:
 
     def _done(new_state, _i=i):
         if new_state.get("group") and not new_state.get("inforce"):
-            new_state["inforce"] = {k: v for k, v in INFORCE.items() if k in ("as_at", "id", "app_id", "analysis_id", "name")}
+            new_state["inforce"] = {k: v for k, v in INFORCE.items() if k in ("as_at", "id", "app_id", "analysis_id", "name", "edm")}
             new_state["inforce"]["default"] = bool(INFORCE.get("default"))
         new_state["uw_notes"] = ss["draft"].get("uw_notes", "")
         _inforce_learn(new_state)                      # remember the long ID RMS used for this month
@@ -5391,6 +5472,7 @@ def _step_results():
 
 
 def _results_main(defs: list, notes: str) -> None:
+    _inforce_picker("res")
     if len(defs) > 1:
         _layer_summary_table(defs)
         tabs = st.tabs([d["name"] or f"Layer {i + 1}" for i, d in enumerate(defs)])
