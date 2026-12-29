@@ -23,7 +23,9 @@ from pathlib import Path
 import pandas as pd
 
 from anv_ref import (CONSTRUCTION, OCCUPANCY, LOCATION_INPUT_DEFAULTS, TEXT_FIELDS, STATE_CODE_TO_NAME,
-                     STATE_NAME_TO_CODE, MIN_PSF, MIN_PSF_ATC_ORDER)
+                     STATE_NAME_TO_CODE, MIN_PSF, MIN_PSF_ATC_ORDER, CONSTRUCTION_QUALITY, CONTENTS_DAMAGE, PLAN_IRREGULARITY,
+                     SOFT_STORY, VERTICAL_IRREGULARITY, CLADDING_TYPE, SPRINKLER_TYPE, SPRINKLER_LEAKAGE, FRAME_BOLTED, ANCHORING,
+                     ENGINEERED_FOUNDATION)
 
 # --------------------------------------------------------------------------------------------------------------------
 # the fields a user can map  (key = editor column, label, group, header synonyms)
@@ -79,6 +81,21 @@ FIELDS = [
     ("Buildings Deductible", "Building deductible", "Terms", ["building deductible", "bldg deductible", "building ded", "bldg ded", "buildings deductible"]),
     ("Contents Deductible", "Contents deductible", "Terms", ["contents deductible", "contents ded", "bpp deductible"]),
     ("BI deductible", "BI deductible", "Terms", ["bi deductible", "bi ded", "time element deductible", "te deductible"]),
+    # the workbook's Secondary Modifiers and Sprinkler Information blocks. Each also answers to its RMS import column name.
+    ("Construction Quality", "Construction quality", "Modifiers", ["construction quality", "conqual", "quality of construction"]),
+    ("Plan Irregularity", "Plan irregularity", "Modifiers", ["plan irregularity", "shapeconf", "shape configuration", "plan shape"]),
+    ("Soft Story", "Soft story", "Modifiers", ["soft story", "soft storey", "storyprof", "weak story"]),
+    ("Vertical Irregularity", "Vertical irregularity", "Modifiers", ["vertical irregularity", "overprof", "setbacks overhangs"]),
+    ("Cladding Type", "Cladding type", "Modifiers", ["cladding type", "cladding", "exterior cladding"]),
+    ("Frame Bolted", "Frame bolted", "Modifiers", ["frame bolted", "framebolt", "bolted", "frame bolted to foundation", "foundation bolted"]),
+    ("Anchoring", "Anchoring (tilt-up)", "Modifiers", ["anchoring", "tiltupret", "wall anchoring", "tilt up anchoring", "tilt up retrofit"]),
+    ("Engineered Foundation", "Engineered foundation", "Modifiers", ["engineered foundation", "engfound"]),
+    ("Contents Damageability Grade", "Contents damageability", "Modifiers",
+     ["contents damageability grade", "contents damageability", "eqcv2cvm", "contents vulnerability", "contents grade"]),
+    ("EQSL Y/N", "EQSL Y/N", "Modifiers", ["eqsl y n", "eqsl", "eqslins", "sprinkler leakage", "eq sprinkler leakage"]),
+    ("Sprinkler Type", "Sprinkler type", "Modifiers", ["sprinkler type", "spnklrtype"]),
+    ("EQSL  Susceptibility", "EQSL susceptibility", "Modifiers",
+     ["eqsl susceptibility", "eqslsusceptibility", "sprinkler leakage susceptibility"]),
 ]
 FIELD_KEYS = [f[0] for f in FIELDS]
 FIELD_LABEL = {f[0]: f[1] for f in FIELDS}
@@ -87,7 +104,11 @@ _SYN = {f[0]: f[3] for f in FIELDS}
 # column order used when a pasted block has no header row
 POSITIONAL_ORDER = ["STREETNAME", "CITY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
                     "Occupancy", "Year Built (YYYY)", "Number of Stories"]
-SELECT_FIELDS = {"Construction": CONSTRUCTION, "Occupancy": OCCUPANCY}
+MODIFIER_FIELDS = {"Construction Quality": CONSTRUCTION_QUALITY, "Plan Irregularity": PLAN_IRREGULARITY, "Soft Story": SOFT_STORY,
+                   "Vertical Irregularity": VERTICAL_IRREGULARITY, "Cladding Type": CLADDING_TYPE, "Frame Bolted": FRAME_BOLTED,
+                   "Anchoring": ANCHORING, "Engineered Foundation": ENGINEERED_FOUNDATION, "Contents Damageability Grade": CONTENTS_DAMAGE,
+                   "Sprinkler Type": SPRINKLER_TYPE, "EQSL  Susceptibility": SPRINKLER_LEAKAGE}
+SELECT_FIELDS = {"Construction": CONSTRUCTION, "Occupancy": OCCUPANCY, **MODIFIER_FIELDS, "EQSL Y/N": [(0, "N"), (1, "Y")]}
 YEAR_FIELDS = ("Year Built (YYYY)", "Year Upgraded (YYYY)")
 VALUE_COLS = ["Current Replacement Cost", "Required Min $/sf", "Min $/sf Flag", "Evaluated Building Value"]
 
@@ -379,6 +400,35 @@ def resolve_atc(value, kind: str):
     return unknown, False
 
 
+def resolve_modifier(value, field: str):
+    """-> (option, certain) for a secondary modifier or EQSL Y/N. The workbook's own text is certain; so is a yes / no or the text without
+    its note in brackets. A bare RMS code is accepted but shown for checking (Soft Story 1 is 'No'). Anything else is left Unknown."""
+    pairs = SELECT_FIELDS[field]
+    default = LOCATION_INPUT_DEFAULTS[field]
+    raw = re.sub(r"\s+", " ", str(value if value is not None else "")).strip().lower()
+    if raw in _BLANKS or raw in ("unknown", "unk"):
+        return default, True
+    if field == "EQSL Y/N":
+        return ("Y", True) if raw in ("y", "yes", "true", "1", "1.0") else ("N", raw in ("n", "no", "false", "0", "0.0"))
+    for _c, d in pairs:
+        if raw == d.lower() or raw == d.lower().split(" (")[0]:
+            return d, True
+    if raw in ("y", "yes", "true", "n", "no", "false"):
+        yes = raw in ("y", "yes", "true")
+        hit = {"Frame Bolted": (1, 2), "Anchoring": (1, 2), "Engineered Foundation": (1, 2), "Soft Story": (2, 1),
+               "Vertical Irregularity": (2, 1), "Plan Irregularity": (2, 1)}.get(field)
+        if hit:
+            return dict(pairs)[hit[0] if yes else hit[1]], True
+    m = re.fullmatch(r"(\d)(?:\.0+)?", raw)
+    if m and int(m.group(1)) in dict(pairs):
+        return dict(pairs)[int(m.group(1))], False
+    return default, False
+
+
+def resolve_option(value, field: str):
+    return resolve_atc(value, field) if field in ("Construction", "Occupancy") else resolve_modifier(value, field)
+
+
 def unresolved_values(df: pd.DataFrame, mapping: dict, field: str) -> list:
     """The distinct source values of a mapped Construction / Occupancy column that are NOT an exact ATC match:
     [(source value, rows, suggested ATC description, certain)], most frequent first."""
@@ -387,7 +437,7 @@ def unresolved_values(df: pd.DataFrame, mapping: dict, field: str) -> list:
         return []
     out = []
     for val, n in df[col].astype(str).str.strip().value_counts().items():
-        opt, certain = resolve_atc(val, field)
+        opt, certain = resolve_option(val, field)
         if not certain:
             out.append((val, int(n), opt, certain))
     return out
@@ -409,7 +459,7 @@ def build_locations(df: pd.DataFrame, mapping: dict, value_maps: dict | None = N
             raw = str(r[col]).strip()
             if field in SELECT_FIELDS:
                 vm = value_maps.get(field, {})
-                rec[field] = vm[raw] if raw in vm else resolve_atc(raw, field)[0]
+                rec[field] = vm[raw] if raw in vm else resolve_option(raw, field)[0]
             elif field == "ZIPCODE":
                 rec[field] = clean_zip(raw)
             elif field == "STATE":
@@ -598,11 +648,25 @@ def load_memory(path) -> dict:
         return {}
 
 
+def remembered_mapping(mem: dict, columns) -> dict:
+    """The saved mapping of a layout. A layout saved before the modifiers could be mapped gets suggestions for them; everything the
+    person chose then, including 'not in my file', is kept."""
+    columns = list(columns)
+    out = {k: "" for k in FIELD_KEYS}
+    out.update({k: v for k, v in (mem.get("mapping") or {}).items() if k in out and v in columns})
+    if not mem.get("fields"):
+        used = {v for v in out.values() if v}
+        for k, c in suggest_mapping(columns).items():
+            if FIELD_GROUP[k] == "Modifiers" and c and c not in used:
+                out[k] = c
+    return out
+
+
 def save_memory(path, signature: str, mapping: dict, value_maps: dict | None = None) -> bool:
     try:
         p = Path(path)
         mem = load_memory(p)
-        mem[signature] = {"mapping": {k: v for k, v in mapping.items() if v},
+        mem[signature] = {"mapping": {k: v for k, v in mapping.items() if v}, "fields": list(FIELD_KEYS),
                           "value_maps": value_maps or {}}
         if len(mem) > 60:                                      # keep the newest 60 layouts
             for k in list(mem)[: len(mem) - 60]:

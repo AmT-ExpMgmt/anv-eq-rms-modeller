@@ -20,7 +20,6 @@ import streamlit as st
 
 import anv_locations as L
 import anv_rms as A
-from anv_ref import CONSTRUCTION, OCCUPANCY
 from anv_style import wave_markup
 from rms_results import Creds, Http
 
@@ -50,8 +49,7 @@ def _mapping_ui(raw: pd.DataFrame, header_found: bool, key: str, memory_path, cu
     mem = L.load_memory(memory_path).get(sig) if memory_path else None
     remembered = bool(mem)
     if mem:
-        base = {k: v for k, v in (mem.get("mapping") or {}).items() if v in raw.columns}
-        suggest = {**{k: "" for k in L.FIELD_KEYS}, **base}
+        suggest = L.remembered_mapping(mem, raw.columns)
     else:
         suggest = L.suggest_mapping(raw.columns, positional=not header_found)
     matched = sum(1 for v in suggest.values() if v)
@@ -67,11 +65,13 @@ def _mapping_ui(raw: pd.DataFrame, header_found: bool, key: str, memory_path, cu
 
     opts = [NONE_OPT] + list(raw.columns)
     mapping = {}
-    for g in ["Address", "Values", "Risk details", "Terms"]:
+    for g in ["Address", "Values", "Risk details", "Terms", "Modifiers"]:
         fields = [f for f in L.FIELD_KEYS if L.FIELD_GROUP[f] == g]
-        wrap = st.expander("Terms - limits and deductibles (optional)", expanded=False) if g == "Terms" else st.container()
+        n_on = sum(1 for f in fields if suggest.get(f))
+        fold = {"Terms": "Terms - limits and deductibles (optional)", "Modifiers": "Secondary modifiers and sprinklers (optional)"}.get(g)
+        wrap = st.expander(fold + (f" - {n_on} matched" if n_on else ""), expanded=False) if fold else st.container()
         with wrap:
-            if g != "Terms":
+            if not fold:
                 st.markdown(f"**{g}**")
             cols = st.columns(3 if g != "Address" else 5)
             for i, f in enumerate(fields):
@@ -93,16 +93,19 @@ def _mapping_ui(raw: pd.DataFrame, header_found: bool, key: str, memory_path, cu
         st.warning(p)
 
     value_maps = {}
-    for field in ("Construction", "Occupancy"):
+    for field in L.SELECT_FIELDS:
         un = L.unresolved_values(raw, mapping, field)
         if not un:
             continue
         saved = ((mem or {}).get("value_maps") or {}).get(field, {})
-        options = [d for _c, d in (CONSTRUCTION if field == "Construction" else OCCUPANCY)]
+        options = [d for _c, d in L.SELECT_FIELDS[field]]
+        atc = field in ("Construction", "Occupancy")
         with st.expander(f"{field}: check how {len(un)} value{'s' if len(un) != 1 else ''} in your file were matched",
                          expanded=True):
             st.caption("These are not an exact ATC description or code, so the closest match was guessed. Change any that "
-                       "are wrong - anything left as Unknown is modelled with unknown " + field.lower() + ".")
+                       "are wrong - anything left as Unknown is modelled with unknown " + field.lower() + "." if atc else
+                       "A number is read as the RMS code. Text that is not one of the options is left as shown here - pick the right "
+                       "one if it is wrong.")
             tbl = pd.DataFrame({"Your value": [u[0] for u in un], "Rows": [u[1] for u in un],
                                 "Treat as": [saved.get(u[0], u[2]) for u in un]})
             ed = st.data_editor(
@@ -128,6 +131,7 @@ def _mapping_ui(raw: pd.DataFrame, header_found: bool, key: str, memory_path, cu
         show = [c for c in CORE_SHOW if c in built.columns]
         at = show.index("BI") + 1
         show[at:at] = [c for c in DEDUCTIBLES if mapping.get(c)]             # beside the values, so they are in view
+        show += [c for c in L.FIELD_KEYS if L.FIELD_GROUP[c] == "Modifiers" and mapping.get(c)]
         st.dataframe(built[show].head(10), hide_index=True, width="stretch",
                      column_config={c: st.column_config.NumberColumn(step=0.0001, format="%g") for c in DEDUCTIBLES})
 

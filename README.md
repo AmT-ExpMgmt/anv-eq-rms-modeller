@@ -1,7 +1,14 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.0
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.1
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v22.1
+
+* The location loader maps the workbook's secondary modifiers and sprinkler columns, by the workbook's headings or the RMS column names:
+  construction quality, plan irregularity, soft story, vertical irregularity, cladding, frame bolted, anchoring, engineered foundation,
+  contents damageability, EQSL Y/N, sprinkler type and EQSL susceptibility. Before, they could only be typed in, and loaded as Unknown.
+* A column layout remembered by an earlier version picks these up by itself. A modifier that is set shows in the locations table.
 
 ## New in v22.0 - new look, and much less waiting
 

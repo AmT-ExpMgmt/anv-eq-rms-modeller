@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.0 · 24 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.1 · 29 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -49,8 +49,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v22.0-new-look"
-BUILD_LABEL = "v22.0 · 24 Dec 2026"
+BUILD_ID = "v22.1-modifiers"
+BUILD_LABEL = "v22.1 · 29 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -3183,6 +3183,8 @@ def _step_quote():
     core = ["LOCNAME", "STREETNAME", "CITY", "COUNTY", "STATE", "ZIPCODE", "Building Value", "Contents", "BI", "Construction",
             "Occupancy", "Number of Stories", "Year Built (YYYY)", "Floor Area (SQ FT)", "Number of Buildings",
             "Site Limit", "Site Deductible", "Buildings Deductible", "Contents Deductible", "BI deductible", "EQSL Y/N", "EQSL  Susceptibility"]
+    # a modifier that some location has set is always in view; the rest are under 'Show every column'
+    core += [f for f in _L.MODIFIER_FIELDS if f not in core and (ss[seed_key][f].astype(str) != LOCATION_INPUT_DEFAULTS[f]).any()]
     eqsl_modes = ["Exclude all", "Include all", "By location"]
     eqsl_mode = st.radio("Sprinkler leakage (EQSL)", eqsl_modes, horizontal=True,
                          index=eqsl_modes.index(draft.get("eqsl_mode", "By location")), key=f"eqsl_mode_{n}",
