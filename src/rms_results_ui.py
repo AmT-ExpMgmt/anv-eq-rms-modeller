@@ -343,10 +343,10 @@ def _impact_tab(state, persp, ept, rp, compact, mode="pct"):
 
     if mode == "pct":
         _md(_sec("What the quote adds to the in-force loss - % by return period",
-                 f"{ept} · {persp} · darker bar = 1 in {rp:,}"))
+                 f"{ept} · {persp} · highlighted bar = 1 in {rp:,}"))
     else:
         _md(_sec(f"What the quote adds to the in-force loss - {cur} by return period",
-                 f"{ept} · {persp} · darker bar = 1 in {rp:,}"))
+                 f"{ept} · {persp} · highlighted bar = 1 in {rp:,}"))
     _chart(_marginal_bars(marg, imp, mode, rp))
 
     rows, cls = [], []

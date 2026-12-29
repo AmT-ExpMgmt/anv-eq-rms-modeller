@@ -130,3 +130,14 @@ def test_backup_is_only_made_when_asked_for(monkeypatch):
 def test_stylesheet_is_whole():
     assert anv_style.CSS.count("{") == anv_style.CSS.count("}") and "prefers-reduced-motion" in anv_style.CSS
     assert 'clip-path:inset(0 60.0% 0 0)' in anv_style.wave_markup(40, "x") and "Working" in anv_style.wave_markup(label="a <b>") and "<b>" not in anv_style.wave_markup(label="a <b>")
+
+
+def test_dark_mode_has_every_colour_and_never_leaks_into_light():
+    import re
+    dark = set(re.findall(r"(--[a-z0-9-]+):", anv_style._DARK_VARS))
+    used = set(re.findall(r"var\((--[a-z0-9-]+)\)", anv_style.CSS))
+    root = set(re.findall(r"(--[a-z0-9-]+):", anv_style.BASE.split("}")[0]))
+    assert used <= root | {"--ic"} and root - dark == {"--r", "--ease", "--font"} and dark <= root
+    assert all(x.strip().startswith(':root[data-pp="dark"]') for ln in anv_style._scoped(anv_style._DARK).splitlines() for x in ln.split("{")[0].split(","))
+    at = ok(new().run())
+    assert 'class="pp-theme"' in " ".join(m.value for m in at.markdown)

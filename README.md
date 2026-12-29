@@ -1,7 +1,13 @@
 
-# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.3
+# PacificPoint DIC Quote Desk (`anv-eq-rms-modeller`) - v22.4
 
 **App file: `streamlit_app.py`** (built from `src/`). The build number shows top right on every page.
+
+## New in v22.4
+
+* **Dark mode:** the sun and moon switch at the top right. It changes at once without re-running anything, and each browser remembers its own choice.
+  Printed pages, the PDF and the Excel files stay light, and so does the map. The colours are the variables at the top of `src/anv_style.py`; `_DARK`
+  there covers what Streamlit colours by itself, so look at it again after a Streamlit upgrade.
 
 ## New in v22.3
 

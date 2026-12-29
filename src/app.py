@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """
-PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.3 · 29 Dec 2026
+PacificPoint DIC Quote Desk  -  RMS LOC/ACC builder, import, analysis and results in one workspace.   Build v22.4 · 29 Dec 2026
 
   Accounts | New quote | RMS EDMs | In-force portfolio | Settings
 
@@ -39,6 +39,7 @@ from urllib.parse import urlsplit, quote
 
 import pandas as pd
 import pydeck as pdk
+import streamlit.components.v1 as _components
 import requests
 import streamlit as st
 
@@ -49,8 +50,8 @@ import traceback as _tb
 import types as _types
 import zlib as _zlib
 
-BUILD_ID = "v22.3-inforce-book"
-BUILD_LABEL = "v22.3 · 29 Dec 2026"
+BUILD_ID = "v22.4-dark-mode"
+BUILD_LABEL = "v22.4 · 29 Dec 2026"
 
 _BUNDLED_MODULES = [
 ]
@@ -1647,6 +1648,8 @@ st.set_page_config(page_title="PacificPoint | DIC Quote Desk", page_icon=_page_i
                    initial_sidebar_state="collapsed")
 
 st.markdown(f"<style>{_style.CSS}</style>", unsafe_allow_html=True)
+with st.container(key="pp_switch"):                                   # what makes the dark mode switch in the header work
+    _components.html(_style.SWITCH, height=0)
 
 # --------------------------------------------------------------------------
 # Library
@@ -2447,7 +2450,7 @@ def _header() -> None:
         nl = len(ss["draft"].get("extra_layers") or []) + 1
         ctx = (f"<b>{_h.escape(key)}</b>" if key else "New quote") + (f" &middot; {nl} layers" if nl > 1 else "")
     st.markdown(f'<div class="mast"><div class="wm"><b>Pacific</b>Point</div><div class="ttl">DIC Quote Desk{" &nbsp;/&nbsp; " + ctx if ctx else ""}</div>'
-                f'<div class="sp"></div><div class="st">{"".join(bits)}<span class="ver" title="Build {_h.escape(BUILD_ID)}">{_h.escape(BUILD_LABEL.split(" ")[0])}</span>'
+                f'<div class="sp"></div><div class="st">{"".join(bits)}<span class="ver" title="Build {_h.escape(BUILD_ID)}">{_h.escape(BUILD_LABEL.split(" ")[0])}</span>{_style.SWITCH_HTML}'
                 '</div></div>', unsafe_allow_html=True)
 
 
